@@ -63,9 +63,11 @@
 //! block, inline, flex and grid layout, and absolute positioning all come from Blitz and
 //! behave as in a browser.
 //!
-//! Drawing is still catching up with layout. Backgrounds (solid colors), borders,
-//! `border-radius`, `opacity`, and text with its color, weight, style and decorations are
-//! drawn. Gradients, shadows, images, transforms, clipping and scrolling are not drawn yet.
+//! Drawn: backgrounds, linear gradients (first and last stop), borders, `border-radius`,
+//! `box-shadow`, `outline`, `opacity`, `overflow` clipping and scrolling, `z-index`,
+//! `position: fixed`, `<img>` with `object-fit`, `background-image: url()`, list markers,
+//! and text with its font, weight, style, decorations and shadow. Not drawn yet: radial
+//! gradients, transforms, filters, `clip-path` and masks.
 //!
 //! # JavaScript
 //!
@@ -120,7 +122,8 @@ mod files;
 mod render;
 
 use blitz_traits::events::{
-    BlitzKeyEvent, BlitzPointerEvent, BlitzPointerId, KeyState, MouseEventButton, MouseEventButtons,
+    BlitzKeyEvent, BlitzPointerEvent, BlitzPointerId, BlitzWheelDelta, BlitzWheelEvent, KeyState,
+    MouseEventButton, MouseEventButtons,
     PointerCoords, PointerDetails, UiEvent,
 };
 use dom::Page;
@@ -176,6 +179,35 @@ pub fn run(dir: impl AsRef<Path>) {
     open(&html, files, &key);
 }
 
+/// Renders a page offscreen and returns the image, without opening a window.
+///
+/// `path` is a project folder (its `index.html` is used) or an `.html` file. The page runs
+/// its scripts and timers until it is idle, then one frame is drawn at 2x scale, the way a
+/// Retina screen draws it. Requires the `screenshot` feature.
+#[cfg(feature = "screenshot")]
+pub fn screenshot(path: impl AsRef<Path>, width: f32, height: f32) -> Result<image::RgbaImage, String> {
+    let path = path.as_ref();
+    let (dir, entry) = if path.extension().is_some_and(|e| e == "html") {
+        (path.parent().unwrap_or(Path::new(".")).to_path_buf(), path.file_name().unwrap().to_string_lossy().to_string())
+    } else {
+        (path.to_path_buf(), "index.html".to_string())
+    };
+    let files = Files::Dir(dir);
+    let html = files.read(&entry)?;
+    let mut page = Page::load(&html, files, "screenshot")?;
+    page.settle(50);
+    let mut cx = gpui::HeadlessAppContext::with_platform(
+        gpui_platform::current_platform(true).text_system(),
+        std::sync::Arc::new(()),
+        gpui_platform::current_headless_renderer,
+    );
+    let window = cx
+        .open_window(size(px(width), px(height)), |window, cx| cx.new(|cx| View::new(page, window, cx)))
+        .map_err(|e| e.to_string())?;
+    cx.run_until_parked();
+    cx.capture_screenshot(window.into()).map_err(|e| e.to_string())
+}
+
 /// An app whose HTML and scripts live in memory, so they can be compiled into the binary.
 ///
 /// Use it with `include_str!` to ship a single executable with no files next to it.
@@ -225,13 +257,7 @@ fn open(html: &str, files: Files, storage_key: &str) {
             titlebar: Some(TitlebarOptions { title: Some(title.into()), ..Default::default() }),
             ..Default::default()
         };
-        let window = cx.open_window(options, |window, cx| {
-            cx.new(|cx| {
-                let focus = cx.focus_handle();
-                window.focus(&focus, cx);
-                View { page, focus, reported: 0, wake: None }
-            })
-        });
+        let window = cx.open_window(options, |window, cx| cx.new(|cx| View::new(page, window, cx)));
         window.detach_and_log_err(cx);
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         cx.activate(true);
@@ -243,6 +269,7 @@ struct View {
     focus: FocusHandle,
     reported: usize,
     wake: Option<(Instant, Task<()>)>,
+    caches: render::Caches,
 }
 
 fn mods(m: &Modifiers) -> keyboard_types::Modifiers {
@@ -309,6 +336,12 @@ fn key_event(k: &Keystroke, state: KeyState) -> BlitzKeyEvent {
 }
 
 impl View {
+    fn new(page: Page, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        View { page, focus, reported: 0, wake: None, caches: Default::default() }
+    }
+
     fn send(&mut self, event: UiEvent, cx: &mut Context<Self>) {
         self.page.handle(event);
         cx.notify();
@@ -343,7 +376,13 @@ impl Render for View {
 
         let doc = self.page.doc.borrow();
         let mut boxes = vec![];
-        render::paint(&doc, doc.root_element().id, 0.0, 0.0, &mut boxes);
+        let scroll = doc.viewport_scroll();
+        render::Painter { doc: &doc, caches: &mut self.caches }.paint(
+            doc.root_element().id,
+            -scroll.x as f32,
+            -scroll.y as f32,
+            &mut boxes,
+        );
         let canvas = render::canvas_color(&doc);
         drop(doc);
 
@@ -380,6 +419,26 @@ impl Render for View {
             }))
             .on_mouse_up(MouseButton::Left, cx.listener(|this, e: &MouseUpEvent, _, cx| {
                 this.send(UiEvent::PointerUp(pointer(e.position, Some(e.button), false, &e.modifiers)), cx);
+            }))
+            .on_scroll(cx.listener(|this, e: &ScrollEvent, _, cx| {
+                let (x, y) = (f32::from(e.position.x), f32::from(e.position.y));
+                let delta = match e.delta {
+                    ScrollDelta::Pixels(p) => BlitzWheelDelta::Pixels(f32::from(p.x) as f64, f32::from(p.y) as f64),
+                    ScrollDelta::Lines(l) => BlitzWheelDelta::Lines(l.x as f64, l.y as f64),
+                };
+                this.send(UiEvent::PointerMove(pointer(e.position, None, false, &e.modifiers)), cx);
+                this.send(
+                    UiEvent::Wheel(BlitzWheelEvent {
+                        delta,
+                        phase: Default::default(),
+                        source: Default::default(),
+                        coords: PointerCoords { page_x: x, page_y: y, screen_x: x, screen_y: y, client_x: x, client_y: y },
+                        buttons: MouseEventButtons::None,
+                        mods: mods(&e.modifiers),
+                        element: Default::default(),
+                    }),
+                    cx,
+                );
             }))
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
                 this.send(UiEvent::KeyDown(key_event(&e.keystroke, KeyState::Pressed)), cx);

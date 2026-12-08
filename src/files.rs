@@ -54,6 +54,12 @@ pub struct FileProvider(pub Arc<Files>);
 impl NetProvider for FileProvider {
     fn fetch(&self, _doc_id: usize, request: Request, handler: Box<dyn NetHandler>) {
         let url = request.url.to_string();
+        if let Some(rest) = url.strip_prefix("data:") {
+            return match decode_data_url(rest) {
+                Some(bytes) => handler.bytes(url, Bytes::from(bytes)),
+                None => handler.error(url, "bad data: URL".into()),
+            };
+        }
         match url.strip_prefix(BASE_URL) {
             Some(path) => match self.0.read_bytes(path) {
                 Ok(bytes) => handler.bytes(url, Bytes::from(bytes)),
@@ -62,6 +68,28 @@ impl NetProvider for FileProvider {
             None => handler.error(url, "only files inside the app can be loaded".into()),
         }
     }
+}
+
+fn decode_data_url(rest: &str) -> Option<Vec<u8>> {
+    let (meta, data) = rest.split_once(',')?;
+    if !meta.ends_with(";base64") {
+        return Some(data.as_bytes().to_vec());
+    }
+    let val = |c: u8| match c {
+        b'A'..=b'Z' => Some(c - b'A'),
+        b'a'..=b'z' => Some(c - b'a' + 26),
+        b'0'..=b'9' => Some(c - b'0' + 52),
+        b'+' | b'-' => Some(62),
+        b'/' | b'_' => Some(63),
+        _ => None,
+    };
+    let digits: Vec<u8> = data.bytes().filter_map(val).collect();
+    let mut out = Vec::with_capacity(digits.len() * 3 / 4);
+    for chunk in digits.chunks(4) {
+        let n = chunk.iter().enumerate().fold(0u32, |n, (i, d)| n | (*d as u32) << (18 - 6 * i));
+        out.extend_from_slice(&n.to_be_bytes()[1..chunk.len()]);
+    }
+    Some(out)
 }
 
 pub struct ModuleLoader(pub Arc<Files>);
@@ -85,6 +113,13 @@ impl Loader for ModuleLoader {
 #[cfg(test)]
 mod tests {
     use super::normalize;
+
+    #[test]
+    fn data_urls_decode_base64_and_plain() {
+        assert_eq!(super::decode_data_url("text/plain;base64,aHVpIQ==").unwrap(), b"hui!");
+        assert_eq!(super::decode_data_url("text/plain;base64,aHU=").unwrap(), b"hu");
+        assert_eq!(super::decode_data_url("text/plain,abc").unwrap(), b"abc");
+    }
 
     #[test]
     fn normalize_resolves_relative_root_and_url_paths() {

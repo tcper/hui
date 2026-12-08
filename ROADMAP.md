@@ -82,7 +82,34 @@ The original plan for this phase:
 
 Exit: vanilla TodoMVC works.
 
-## Phase 2: CSS drawing
+## Phase 2: CSS drawing — done
+
+Result: eight fixture pages in `tests/visual` (boxes, gradients, text, lists, overflow,
+positioning, images, layout) match Chrome. `cargo test --features screenshot --test visual`
+renders each page offscreen, compares it with Chrome's rendering at the same size, and fails
+when more than 0.5% of pixels differ (1.5% for `boxes`). Diff images go to `target/visual/`.
+
+What was added:
+
+- Offscreen rendering with GPUI's headless Metal renderer: `hui::screenshot` and
+  `hui shot <page> <out.png>`, behind the `screenshot` feature. No window opens.
+- Clipping (`overflow`), group `opacity`, scrolling with the wheel (page and containers),
+  `position: fixed`, and `z-index` paint order from Blitz's stacking contexts.
+- Linear gradients, `box-shadow` (outer and inset), per-side border colors, `outline`,
+  `text-shadow`, `<img>` with `object-fit` and rounded corners, `background-image: url()`
+  with `cover` and `contain`, `data:` URLs, and list markers.
+- Text is drawn with the exact font that parley measured, read from the font's name table.
+
+Known gaps:
+
+- GPUI has two-stop gradients; middle stops are dropped. Radial gradients are not drawn.
+- GPUI has no group opacity layers, so nested content in a semi-transparent parent blends
+  slightly differently from Chrome. It also has no elliptical corners, so
+  `border-radius: 50%` on a rectangle draws a pill.
+- Transforms, filters, `clip-path` and masks are not drawn.
+- Blitz's inline layout ignores horizontal margins on inline elements (see the showcase nav).
+
+The original plan for this phase:
 
 Blitz already does the cascade and layout. This phase draws everything it computes:
 

@@ -585,6 +585,20 @@ impl Page {
         }
     }
 
+    /// Runs timers and network replies until the page is idle, at most `rounds` times.
+    #[cfg(any(test, feature = "screenshot"))]
+    pub fn settle(&mut self, rounds: usize) {
+        for _ in 0..rounds {
+            self.resolve();
+            let Some(at) = self.next_wake() else { return };
+            if at > Instant::now() + Duration::from_secs(1) {
+                return;
+            }
+            std::thread::sleep(at.saturating_duration_since(Instant::now()));
+            self.tick();
+        }
+    }
+
     pub fn set_viewport(&mut self, width: u32, height: u32, scale: f32) {
         let mut doc = self.doc.borrow_mut();
         let w = (width as f32 * scale) as u32;
@@ -812,12 +826,7 @@ mod tests {
     }
 
     fn settle(page: &mut Page) {
-        for _ in 0..50 {
-            page.resolve();
-            let Some(at) = page.next_wake() else { return };
-            std::thread::sleep(at.saturating_duration_since(Instant::now()));
-            page.tick();
-        }
+        page.settle(50);
     }
 
     #[test]
@@ -844,5 +853,46 @@ mod tests {
             assert_eq!(text(&page, "#left"), "1 left", "{fw}");
             assert!(page.errors.is_empty(), "{fw}: {:?}", page.errors);
         }
+    }
+
+    #[test]
+    fn wheel_scrolls_the_page_and_scroll_containers() {
+        let html = r#"<body style="margin:0">
+            <div id="box" style="height:100px; overflow:auto"><div style="height:400px">tall</div></div>
+            <div style="height:2000px">page</div></body>"#;
+        let mut page = Page::load(html, Files::Embedded(vec![]), "test").unwrap();
+        page.resolve();
+        let wheel = |page: &mut Page, x: f32, y: f32, dy: f64| {
+            let coords = PointerCoords { page_x: x, page_y: y, screen_x: x, screen_y: y, client_x: x, client_y: y };
+            page.handle(UiEvent::PointerMove(BlitzPointerEvent {
+                id: BlitzPointerId::MOUSE,
+                is_primary: true,
+                coords,
+                button: MouseEventButton::Main,
+                buttons: MouseEventButtons::None,
+                mods: Default::default(),
+                details: PointerDetails::default(),
+                element: Default::default(),
+                active_pointers: Default::default(),
+            }));
+            page.handle(UiEvent::Wheel(blitz_traits::events::BlitzWheelEvent {
+                delta: blitz_traits::events::BlitzWheelDelta::Pixels(0.0, dy),
+                phase: Default::default(),
+                source: Default::default(),
+                coords,
+                buttons: MouseEventButtons::None,
+                mods: Default::default(),
+                element: Default::default(),
+            }));
+            page.resolve();
+        };
+        wheel(&mut page, 50.0, 50.0, -60.0);
+        let boxed = {
+            let d = page.doc.borrow();
+            d.get_node(d.get_element_by_id("box").unwrap()).unwrap().scroll_offset().y
+        };
+        assert_eq!(boxed, 60.0);
+        wheel(&mut page, 50.0, 300.0, -250.0);
+        assert_eq!(page.doc.borrow().viewport_scroll().y, 250.0);
     }
 }

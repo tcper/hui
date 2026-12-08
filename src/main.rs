@@ -11,10 +11,23 @@ fn main() {
                 exit(1);
             }
         },
+        #[cfg(feature = "screenshot")]
+        ["shot", input, output] | ["shot", input, output, _] => {
+            let (w, h) = args.get(4).and_then(|s| s.split_once('x')).map_or((1024.0, 768.0), |(w, h)| {
+                (w.parse().unwrap_or(1024.0), h.parse().unwrap_or(768.0))
+            });
+            match hui::screenshot(input, w, h).and_then(|img| img.save(output).map_err(|e| e.to_string())) {
+                Ok(()) => println!("Saved {output}"),
+                Err(e) => {
+                    eprintln!("{e}");
+                    exit(1);
+                }
+            }
+        }
         ["run"] => hui::run("."),
         ["run", dir] => hui::run(dir),
         _ => {
-            eprintln!("usage:\n  hui create <name>\n  hui run [dir]");
+            eprintln!("usage:\n  hui create <name>\n  hui run [dir]\n  hui shot <dir|file.html> <out.png> [WIDTHxHEIGHT]   (with --features screenshot)");
             exit(2);
         }
     }

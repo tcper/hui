@@ -10,7 +10,7 @@ documentation = "https://docs.rs/hui-rs"
 readme = "README.md"
 keywords = ["gpui", "html", "gui", "desktop", "quickjs"]
 categories = ["gui", "command-line-utilities"]
-exclude = ["docs/", "examples/frameworks/"]
+exclude = ["docs/", "examples/frameworks/", "tests/visual/"]
 
 [lib]
 name = "hui"
@@ -19,7 +19,11 @@ name = "hui"
 name = "hui"
 path = "src/main.rs"
 
+[features]
+screenshot = ["image/png", "gpui/test-support", "gpui_platform/test-support"]
+
 [dependencies]
+image = { version = "0.25", default-features = false }
 parley = "0.13"
 style = { package = "stylo", version = "0.24" }
 blitz-dom = "0.3.0-beta.6"
@@ -30,6 +34,12 @@ gpui_platform = { package = "gpui-pre-platform", version = "=0.3.16", default-fe
 keyboard-types = "0.8"
 rquickjs = { version = "0.15", features = ["loader"] }
 ureq = "3"
+skrifa = "0.49"
+
+[[test]]
+name = "visual"
+harness = false
+required-features = ["screenshot"]
 
 [profile.release]
 opt-level = "z"

@@ -157,13 +157,13 @@ main.js ──▶ QuickJS ◀──── capture / target / bubble ── Blitz
 
 ## What works today
 
-- **CSS:** selectors, the cascade, custom properties, `calc()`, block, inline, flex and grid layout, absolute positioning, `:hover`. Drawn: solid backgrounds, borders, `border-radius`, `opacity`, text color, weight, style and decorations, checkboxes, input placeholders and the caret.
+- **CSS:** selectors, the cascade, custom properties, `calc()`, block, inline, flex and grid layout, absolute and fixed positioning, `z-index`, `:hover`. Drawn: backgrounds, linear gradients, borders, `border-radius`, `box-shadow`, `outline`, `opacity`, `overflow` clipping and scrolling, images, list markers, and text with its font, weight, style, decorations and shadow. Eight test pages match Chrome's rendering.
 - **DOM:** finding (`querySelector`, `closest`), tree changes (`createElement`, `append`, `insertBefore`, `remove`, `cloneNode`), content (`textContent`, `innerHTML`), attributes (`classList`, `dataset`, `style`), forms (`value`, `checked`, `focus`), and layout (`getBoundingClientRect`).
 - **Events:** capture, target and bubble phases, `preventDefault`, `stopPropagation`, `once`, inline `on*` handlers and `on*` properties, and mouse, click, keyboard, `input`, `change`, focus and blur events.
 - **Web APIs:** timers, `requestAnimationFrame`, promises, `<script type="module">`, `<link rel="stylesheet">`, `fetch` (app files and http), `localStorage`, `location.hash` and `history`.
 - **Frameworks:** Preact, Vue 3 and React 18 browser builds, tested by typing and clicking through each example.
 
-The full list is in the [API docs](https://tcper.github.io/hui/api/hui/). What comes next is in the [roadmap](ROADMAP.md): forms (`<select>`, `<textarea>`, form submit), gradients, shadows, images, scrolling, and transitions.
+The full list is in the [API docs](https://tcper.github.io/hui/api/hui/). What comes next is in the [roadmap](ROADMAP.md): forms (`<select>`, `<textarea>`, form submit), transforms, and transitions.
 
 ## Project layout
 
@@ -185,10 +185,14 @@ examples/
 ## Development
 
 ```sh
-cargo test               # loads pages, types and clicks through Blitz, checks the DOM
+cargo test                                         # DOM, events, timers, frameworks, scrolling
+cargo test --features screenshot --test visual     # compares tests/visual pages with Chrome
 cargo run -- run examples/todo
-cargo build --release    # ~10 MB binary in target/release/hui
+cargo run --features screenshot -- shot examples/todo todo.png   # render offscreen to a PNG
+cargo build --release                              # ~10 MB binary in target/release/hui
 ```
+
+The Chrome reference images in `tests/visual/chrome` are made with `tests/visual/update-chrome.sh`.
 
 GPUI is built with its `runtime_shaders` feature, so you do not need Xcode's Metal Toolchain.
 
@@ -208,6 +212,8 @@ Issues and pull requests are welcome.
 - Keyboard input and text editing in `<input>`, checkboxes, `:hover` and focus.
 - An event loop: timers, promises, ES modules, `<link>` stylesheets, `fetch`, `localStorage`, and `location.hash`.
 - Preact, Vue 3 and React 18 run unchanged.
+- CSS drawing: gradients, shadows, outlines, clipping, scrolling, `z-index`, fixed positioning, images and list markers, checked against Chrome.
+- `hui shot` renders a page offscreen to a PNG (`screenshot` feature).
 - GPUI is now `gpui-pre` 0.3, the version gpui-kit uses.
 
 ### 0.1.1
