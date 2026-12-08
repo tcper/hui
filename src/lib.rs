@@ -1,11 +1,9 @@
-//! Write desktop apps in HTML + JS, rendered natively by [GPUI](https://www.gpui.rs).
+//! Write desktop apps in HTML, CSS and JavaScript, drawn natively by [GPUI](https://www.gpui.rs).
 //!
-//! hui parses an `index.html` into GPUI elements and runs its scripts in an embedded
-//! [QuickJS](https://bellard.org/quickjs/) engine with a small DOM API.
-//! There is no WebView and no browser engine.
-//!
-//! hui is not a browser. It supports a small, deliberate subset of HTML, CSS and the DOM,
-//! listed below. Anything not listed is ignored.
+//! hui is not a WebView. It parses the page with [Blitz](https://github.com/DioxusLabs/blitz),
+//! which computes the CSS cascade with Stylo (Firefox's style engine) and the layout with
+//! Taffy and parley. GPUI draws the result. Scripts run in an embedded
+//! [QuickJS](https://bellard.org/quickjs/) engine with a DOM API.
 //!
 //! # Quick start
 //!
@@ -20,11 +18,13 @@
 //! ```no_run
 //! hui::App::new(r#"
 //!     <title>Greeter</title>
-//!     <body class="p-6 flex flex-col gap-3">
-//!       <h1 id="greeting">Hello</h1>
-//!       <button id="wave">Wave</button>
-//!       <script src="main.js"></script>
-//!     </body>
+//!     <style>
+//!       body { font-family: system-ui; padding: 24px; }
+//!       button { padding: 6px 14px; border-radius: 6px; }
+//!     </style>
+//!     <h1 id="greeting">Hello</h1>
+//!     <button id="wave">Wave</button>
+//!     <script src="main.js"></script>
 //! "#)
 //! .file("main.js", r#"
 //!     document.getElementById("wave").addEventListener("click", () => {
@@ -48,69 +48,47 @@
 //!
 //! # Page lifecycle
 //!
-//! 1. The HTML is parsed into a DOM that Rust owns.
+//! 1. The HTML is parsed and its `<style>` elements are applied.
 //! 2. The `<title>` becomes the window title.
 //! 3. Scripts run once, in document order: `<script src="...">` and inline `<script>`.
-//! 4. GPUI draws the `<body>`. After every event, the page is drawn again from the DOM.
+//! 4. The page is laid out and drawn. After every input event, styles and layout are
+//!    updated and the page is drawn again.
 //!
-//! A script error does not close the app. It shows in a red bar at the top of the window and
-//! is printed to stderr.
+//! A script error does not close the app. It is printed to stderr and shown in a red bar at
+//! the bottom of the window.
 //!
-//! # HTML
+//! # CSS
 //!
-//! | Tags | Behavior |
-//! |---|---|
-//! | `div`, `p`, `section`, and other block tags | Block layout, children stacked |
-//! | `h1`, `h2`, `h3` | Large bold text |
-//! | `span` `a` `b` `strong` `i` `em` `code` `label` `small` | Inline. Mixed with text, they flow in a row |
-//! | `button` | A styled, clickable button |
-//! | `title` | The window title |
-//! | `script` | Run once, in order |
-//! | `style`, `head`, `meta`, `link` | Ignored |
+//! Selectors, the cascade, inheritance, custom properties, `calc()`, units, media queries,
+//! block, inline, flex and grid layout, and absolute positioning all come from Blitz and
+//! behave as in a browser.
 //!
-//! Whitespace in text is collapsed, as in a browser.
+//! Drawing is still catching up with layout. Backgrounds (solid colors), borders,
+//! `border-radius`, `opacity`, and text with its color, weight, style and decorations are
+//! drawn. Gradients, shadows, images, transforms, clipping and scrolling are not drawn yet.
 //!
 //! # JavaScript
 //!
-//! Scripts run in QuickJS, which supports modern JavaScript (ES2023).
-//! Top-level `function` declarations are global, so inline handlers can call them.
+//! Scripts run in QuickJS (ES2023). The DOM API covers what apps use most:
 //!
-//! | API | Notes |
+//! | Area | API |
 //! |---|---|
-//! | `document.getElementById(id)` | Returns an element or `null` |
-//! | `el.textContent` | Get, or set to replace the element's children with text |
-//! | `el.className` | Get or set the `class` attribute; styles update on the next draw |
-//! | `el.getAttribute(name)` / `el.setAttribute(name, value)` | Any attribute |
-//! | `el.id`, `el.tagName` | Read only |
-//! | `el.addEventListener("click", fn)` | `fn` gets `{ type, target, currentTarget }` |
-//! | `onclick="..."` | Inline handler, with `event` and `this` |
-//! | `console.log(...)`, `console.error(...)` | Printed to stdout |
+//! | Finding | `getElementById`, `querySelector`, `querySelectorAll`, `closest`, `matches`, `getElementsByTagName`, `getElementsByClassName` |
+//! | Tree | `createElement`, `createTextNode`, `createDocumentFragment`, `appendChild`, `insertBefore`, `removeChild`, `replaceChild`, `append`, `prepend`, `before`, `after`, `remove`, `replaceWith`, `cloneNode` |
+//! | Navigation | `parentNode`, `children`, `childNodes`, `firstChild`, `nextSibling`, `nextElementSibling`, and the rest |
+//! | Content | `textContent`, `innerHTML`, `outerHTML`, `insertAdjacentHTML` |
+//! | Attributes | `getAttribute`, `setAttribute`, `removeAttribute`, `toggleAttribute`, `id`, `className`, `classList`, `dataset` |
+//! | Style | `el.style.*`, `style.setProperty`, `getComputedStyle` |
+//! | Forms | `value`, `checked`, `focus()`, `blur()` |
+//! | Layout | `getBoundingClientRect`, `offsetWidth`, `offsetHeight` |
+//! | Events | `addEventListener` with `capture` and `once`, `removeEventListener`, `dispatchEvent`, `preventDefault`, `stopPropagation`, inline `on*` attributes |
 //!
-//! Only `click` events are sent. There is no `setTimeout`, `fetch`, `createElement` or
-//! `<input>` yet.
+//! Events follow the DOM order: capture from the document down, the target, then bubbling
+//! up. Mouse, pointer, click, double-click, keyboard, `input`, `change` (checkboxes and
+//! radios), focus and blur events are sent. Typing into `<input>` and `<textarea>` works.
 //!
-//! # Styling
-//!
-//! Elements are styled with Tailwind-style classes, mapped directly to GPUI:
-//!
-//! | Group | Classes |
-//! |---|---|
-//! | Layout | `flex` `flex-col` `flex-row` `flex-wrap` `flex-1` `grow` `shrink-0` `hidden` `overflow-hidden` |
-//! | Alignment | `items-{start,center,end}` `justify-{start,center,end,between}` |
-//! | Spacing | `p-N` `px-N` `py-N` `pt/pb/pl/pr-N` `m-N` `mx/my/mt/mb/ml/mr-N` `gap-N` `gap-x-N` `gap-y-N` |
-//! | Size | `w-N` `h-N` `size-N` `w-full` `h-full` `size-full` |
-//! | Text | `text-{xs,sm,base,lg,xl,2xl,3xl}` `font-{medium,semibold,bold}` `italic` `underline` `text-{left,center,right}` |
-//! | Color | `bg-*` `text-*` `border-*` |
-//! | Shape | `rounded` `rounded-{md,lg,xl,full}` `border` `border-2` `cursor-pointer` |
-//!
-//! `N` is a number of quarter rems, as in Tailwind: `p-4` is 1 rem. `N` can be a decimal
-//! (`p-0.5`) or `px` (1 pixel).
-//!
-//! Colors are `[#rrggbb]` (for example `bg-[#f7f7f8]`) or one of `white` `black` `gray`
-//! `red` `green` `blue` `yellow` `purple` `transparent`.
-//!
-//! Classes apply after the tag's defaults, so `class="bg-[#6b7280]"` on a `<button>`
-//! replaces its blue background. Unknown classes are ignored.
+//! Not there yet: `setTimeout`, promises resolving between events, `fetch`, `localStorage`
+//! and ES modules. See the roadmap in the repository.
 //!
 //! # Platforms
 //!
@@ -123,10 +101,15 @@
 #![warn(missing_docs)]
 
 mod dom;
-mod style;
+mod render;
 
-use dom::{Files, Kind, Page};
+use blitz_traits::events::{
+    BlitzKeyEvent, BlitzPointerEvent, BlitzPointerId, KeyState, MouseEventButton, MouseEventButtons,
+    PointerCoords, PointerDetails, UiEvent,
+};
+use dom::{Files, Page};
 use gpui::{prelude::FluentBuilder, *};
+use keyboard_types::{Code, Key, Location};
 use std::{fs, path::Path, process::exit};
 
 const INDEX_HTML: &str = include_str!("template/index.html");
@@ -216,13 +199,19 @@ fn open(html: &str, files: Files) {
     for e in &page.errors {
         eprintln!("{e}");
     }
-    let title = page.dom.borrow().title.clone().unwrap_or_else(|| "hui".into());
+    let title = page.title.clone().unwrap_or_else(|| "hui".into());
     gpui_platform::application().run(move |cx: &mut gpui::App| {
         let options = WindowOptions {
             titlebar: Some(TitlebarOptions { title: Some(title.into()), ..Default::default() }),
             ..Default::default()
         };
-        let window = cx.open_window(options, |_, cx| cx.new(|_| View { page }));
+        let window = cx.open_window(options, |window, cx| {
+            cx.new(|cx| {
+                let focus = cx.focus_handle();
+                window.focus(&focus, cx);
+                View { page, focus, reported: 0 }
+            })
+        });
         window.detach_and_log_err(cx);
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         cx.activate(true);
@@ -231,54 +220,135 @@ fn open(html: &str, files: Files) {
 
 struct View {
     page: Page,
+    focus: FocusHandle,
+    reported: usize,
 }
 
-fn build(page: &Page, i: usize, cx: &mut Context<View>) -> AnyElement {
-    let dom = page.dom.borrow();
-    let node = &dom.nodes[i];
-    let tag = match &node.kind {
-        Kind::Text(t) => return t.clone().into_any_element(),
-        Kind::Element { tag, .. } => tag.as_str(),
+fn mods(m: &Modifiers) -> keyboard_types::Modifiers {
+    let mut out = keyboard_types::Modifiers::empty();
+    out.set(keyboard_types::Modifiers::SHIFT, m.shift);
+    out.set(keyboard_types::Modifiers::CONTROL, m.control);
+    out.set(keyboard_types::Modifiers::ALT, m.alt);
+    out.set(keyboard_types::Modifiers::META, m.platform);
+    out
+}
+
+fn pointer(pos: Point<Pixels>, button: Option<MouseButton>, pressed: bool, m: &Modifiers) -> BlitzPointerEvent {
+    let (x, y) = (f32::from(pos.x), f32::from(pos.y));
+    let button = match button {
+        Some(MouseButton::Right) => MouseEventButton::Secondary,
+        Some(MouseButton::Middle) => MouseEventButton::Auxiliary,
+        _ => MouseEventButton::Main,
     };
-    let inline_row = node.children.len() > 1
-        && node.children.iter().all(|&c| matches!(&dom.nodes[c].kind, Kind::Text(_)) || style::is_inline(dom.tag(c)))
-        && node.children.iter().any(|&c| matches!(&dom.nodes[c].kind, Kind::Element { .. }));
-    let el = style::apply(div(), tag, dom.attr(i, "class"), inline_row);
-    let clickable = node.listening || dom.attr(i, "onclick").is_some();
-    let children: Vec<usize> = node.children.clone();
-    drop(dom);
-    let el = el.children(children.into_iter().map(|c| build(page, c, cx)));
-    if !clickable {
-        return el.into_any_element();
+    BlitzPointerEvent {
+        id: BlitzPointerId::MOUSE,
+        is_primary: true,
+        coords: PointerCoords { page_x: x, page_y: y, screen_x: x, screen_y: y, client_x: x, client_y: y },
+        button,
+        buttons: if pressed { MouseEventButtons::Primary } else { MouseEventButtons::None },
+        mods: mods(m),
+        details: PointerDetails::default(),
+        element: Default::default(),
+        active_pointers: Default::default(),
     }
-    el.id(ElementId::Integer(i as u64))
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.page.dispatch(i, "click");
-            cx.notify();
-        }))
-        .into_any_element()
+}
+
+fn key_event(k: &Keystroke, state: KeyState) -> BlitzKeyEvent {
+    let named = match k.key.as_str() {
+        "enter" => Some("Enter"),
+        "backspace" => Some("Backspace"),
+        "delete" => Some("Delete"),
+        "left" => Some("ArrowLeft"),
+        "right" => Some("ArrowRight"),
+        "up" => Some("ArrowUp"),
+        "down" => Some("ArrowDown"),
+        "escape" => Some("Escape"),
+        "tab" => Some("Tab"),
+        "home" => Some("Home"),
+        "end" => Some("End"),
+        "pageup" => Some("PageUp"),
+        "pagedown" => Some("PageDown"),
+        _ => None,
+    };
+    let text = k.key_char.clone().unwrap_or_else(|| if k.key == "space" { " ".into() } else { k.key.clone() });
+    let key = match named {
+        Some(n) => n.parse().unwrap_or(Key::Character(text.clone())),
+        None => Key::Character(text.clone()),
+    };
+    BlitzKeyEvent {
+        key,
+        code: Code::Unidentified,
+        modifiers: mods(&k.modifiers),
+        location: Location::Standard,
+        is_auto_repeating: false,
+        is_composing: false,
+        state,
+        text: named.is_none().then(|| text.into()),
+    }
+}
+
+impl View {
+    fn send(&mut self, event: UiEvent, cx: &mut Context<Self>) {
+        self.page.handle(event);
+        cx.notify();
+    }
 }
 
 impl Render for View {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let root = self.page.dom.borrow().root;
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let size = window.viewport_size();
+        self.page.set_viewport(f32::from(size.width) as u32, f32::from(size.height) as u32, window.scale_factor());
+        self.page.resolve();
+        for e in &self.page.errors[self.reported..] {
+            eprintln!("{e}");
+        }
+        self.reported = self.page.errors.len();
+
+        let doc = self.page.doc.borrow();
+        let mut boxes = vec![];
+        render::paint(&doc, doc.root_element().id, 0.0, 0.0, &mut boxes);
+        let canvas = render::canvas_color(&doc);
+        drop(doc);
+
         let errors = self.page.errors.clone();
         div()
+            .id("hui-root")
             .size_full()
-            .bg(white())
-            .text_color(black())
-            .flex()
-            .flex_col()
+            .relative()
+            .overflow_hidden()
+            .bg(canvas)
+            .track_focus(&self.focus)
+            .children(boxes)
             .when(!errors.is_empty(), |d| {
                 d.child(
                     div()
+                        .absolute()
+                        .bottom_0()
+                        .left_0()
+                        .right_0()
                         .p_2()
                         .bg(rgb(0xfee2e2))
                         .text_color(rgb(0x991b1b))
                         .text_sm()
-                        .children(errors),
+                        .children(errors.into_iter().rev().take(3)),
                 )
             })
-            .child(div().flex_1().child(build(&self.page, root, cx)))
+            .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
+                let pressed = e.pressed_button.is_some();
+                this.send(UiEvent::PointerMove(pointer(e.position, e.pressed_button, pressed, &e.modifiers)), cx);
+            }))
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, e: &MouseDownEvent, window, cx| {
+                window.focus(&this.focus, cx);
+                this.send(UiEvent::PointerDown(pointer(e.position, Some(e.button), true, &e.modifiers)), cx);
+            }))
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, e: &MouseUpEvent, _, cx| {
+                this.send(UiEvent::PointerUp(pointer(e.position, Some(e.button), false, &e.modifiers)), cx);
+            }))
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
+                this.send(UiEvent::KeyDown(key_event(&e.keystroke, KeyState::Pressed)), cx);
+            }))
+            .on_key_up(cx.listener(|this, e: &KeyUpEvent, _, cx| {
+                this.send(UiEvent::KeyUp(key_event(&e.keystroke, KeyState::Released)), cx);
+            }))
     }
 }

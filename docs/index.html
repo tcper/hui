@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>hui: HTML + JS desktop apps, rendered by GPUI</title>
-<meta name="description" content="Write desktop apps in HTML + JS, rendered natively by GPUI. No browser engine, ~3 MB binary.">
+<title>hui: HTML, CSS and JS desktop apps, drawn by GPUI</title>
+<meta name="description" content="Write desktop apps in HTML, CSS and JS, drawn natively by GPUI. Real CSS from Stylo, no browser engine.">
 <meta property="og:title" content="hui">
-<meta property="og:description" content="Write desktop apps in HTML + JS, rendered natively by GPUI. No browser engine, ~3 MB binary.">
+<meta property="og:description" content="Write desktop apps in HTML, CSS and JS, drawn natively by GPUI. Real CSS from Stylo, no browser engine.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%233355ff'/%3E%3Ctext x='16' y='22' font-family='system-ui,sans-serif' font-size='16' font-weight='800' fill='white' text-anchor='middle'%3Ehui%3C/text%3E%3C/svg%3E">
 <meta property="og:image" content="https://tcper.github.io/hui/screenshot.png">
 <style>
@@ -46,7 +46,7 @@
   .install { margin: 26px auto 0; display: inline-flex; align-items: center; gap: 12px; font: 15px var(--mono); background: var(--code-bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; }
   .install button { font: 13px inherit; border: 1px solid var(--line); background: var(--card); color: var(--muted); border-radius: 6px; padding: 3px 9px; cursor: pointer; }
 
-  .shot { margin: 44px auto 0; max-width: 820px; border-radius: 14px; overflow: hidden; border: 1px solid var(--line); box-shadow: 0 24px 60px -24px rgba(20, 30, 60, 0.35); }
+  .shot { margin: 44px auto 0; max-width: 570px; border-radius: 14px; overflow: hidden; border: 1px solid var(--line); box-shadow: 0 24px 60px -24px rgba(20, 30, 60, 0.35); }
   .shot img { display: block; width: 100%; height: auto; }
 
   section { padding: 64px 0 8px; }
@@ -94,21 +94,21 @@
   </nav>
 
   <header class="hero">
-    <h1>Desktop apps in HTML&nbsp;+&nbsp;JS.<br><em>No browser inside.</em></h1>
-    <p>hui parses your <code>index.html</code> into native GPUI elements, the GPU-accelerated UI toolkit behind Zed, and runs your JavaScript in an embedded QuickJS engine.</p>
+    <h1>Desktop apps in HTML, CSS&nbsp;and&nbsp;JS.<br><em>No browser inside.</em></h1>
+    <p>hui styles and lays out your page with real CSS from Firefox's Stylo engine, draws it with GPUI, the GPU-accelerated UI toolkit behind Zed, and runs your JavaScript in an embedded QuickJS engine with a real DOM.</p>
     <div class="cta">
       <a class="btn primary" href="#quick-start">Get started</a>
       <a class="btn" href="api/hui/">Read the docs</a>
     </div>
     <div class="install"><span>$ cargo install hui-rs</span><button type="button" id="copy" aria-label="Copy install command">Copy</button></div>
-    <div class="shot"><img src="screenshot.png" alt="A hui window titled Hello hui with a heading, a counter and two buttons" width="1300" height="640"></div>
+    <div class="shot"><img src="screenshot.png" alt="The todo example: a card with a text input, three todos with checkboxes and a filter bar" width="1140" height="720"></div>
   </header>
 
   <section>
     <div class="grid">
-      <div class="card"><div class="stat">~3 MB</div><h3>One small binary</h3><p>The renderer, the JS engine and your app. No WebView, no Chromium.</p></div>
+      <div class="card"><div class="stat">~9 MB</div><h3>One small binary</h3><p>The CSS engine, the renderer, the JS engine and your app. No WebView, no Chromium.</p></div>
       <div class="card"><div class="stat">GPU</div><h3>Native rendering</h3><p>Drawn by GPUI with Metal on macOS. It looks the same everywhere, because there is one renderer.</p></div>
-      <div class="card"><div class="stat">HTML</div><h3>Familiar markup</h3><p>Write tags and Tailwind-style classes. <code>getElementById</code> and <code>addEventListener</code> work as you expect.</p></div>
+      <div class="card"><div class="stat">CSS</div><h3>Real CSS and DOM</h3><p>Selectors, the cascade, flex and grid from Stylo and Taffy. <code>querySelector</code>, <code>classList</code> and event bubbling work as you expect.</p></div>
       <div class="card"><div class="stat">Rust</div><h3>Embed it</h3><p>Use hui as a library and compile your UI into your own binary with <code>include_str!</code>.</p></div>
     </div>
   </section>
@@ -127,15 +127,17 @@ hui run</pre></div>
     <p class="lead"><code>hui create</code> writes these. The <code>&lt;title&gt;</code> becomes the window title, and scripts run in document order.</p>
     <div class="code2">
       <div class="file"><div class="name">index.html</div><pre><span class="t">&lt;title&gt;</span>Hello hui<span class="t">&lt;/title&gt;</span>
-<span class="t">&lt;body</span> class=<span class="s">"p-6 flex flex-col gap-4"</span><span class="t">&gt;</span>
-  <span class="t">&lt;h1&gt;</span>Hello, hui<span class="t">&lt;/h1&gt;</span>
-  <span class="t">&lt;div</span> class=<span class="s">"flex items-center gap-3"</span><span class="t">&gt;</span>
-    <span class="t">&lt;span&gt;</span>Count:<span class="t">&lt;/span&gt;</span>
-    <span class="t">&lt;span</span> id=<span class="s">"count"</span> class=<span class="s">"text-2xl font-bold"</span><span class="t">&gt;</span>0<span class="t">&lt;/span&gt;</span>
-  <span class="t">&lt;/div&gt;</span>
-  <span class="t">&lt;button</span> id=<span class="s">"inc"</span><span class="t">&gt;</span>+1<span class="t">&lt;/button&gt;</span>
-  <span class="t">&lt;script</span> src=<span class="s">"main.js"</span><span class="t">&gt;&lt;/script&gt;</span>
-<span class="t">&lt;/body&gt;</span></pre></div>
+<span class="t">&lt;style&gt;</span>
+  .counter { <span class="k">display</span>: flex; <span class="k">gap</span>: 12px; }
+  #count { <span class="k">font-weight</span>: 700; }
+  button:hover { <span class="k">background</span>: #2443e0; }
+<span class="t">&lt;/style&gt;</span>
+<span class="t">&lt;div</span> class=<span class="s">"counter"</span><span class="t">&gt;</span>
+  <span class="t">&lt;span&gt;</span>Count:<span class="t">&lt;/span&gt;</span>
+  <span class="t">&lt;span</span> id=<span class="s">"count"</span><span class="t">&gt;</span>0<span class="t">&lt;/span&gt;</span>
+<span class="t">&lt;/div&gt;</span>
+<span class="t">&lt;button</span> id=<span class="s">"inc"</span><span class="t">&gt;</span>+1<span class="t">&lt;/button&gt;</span>
+<span class="t">&lt;script</span> src=<span class="s">"main.js"</span><span class="t">&gt;&lt;/script&gt;</span></pre></div>
       <div class="file"><div class="name">main.js</div><pre><span class="k">let</span> count = 0;
 <span class="k">const</span> el = document.getElementById(<span class="s">"count"</span>);
 
@@ -163,12 +165,12 @@ document
 
   <section>
     <h2>How it works</h2>
-    <p class="lead">Rust owns the DOM. JavaScript changes it. GPUI draws it again after every event.</p>
+    <p class="lead">Blitz parses, styles and lays out the page. JavaScript changes the DOM. GPUI draws every box and line of text that Blitz computed.</p>
     <div class="flow">
-      <span class="box">index.html</span><span class="arrow">→ html5ever →</span>
-      <span class="box">DOM</span><span class="arrow">→</span>
-      <span class="box">GPUI elements</span><span class="arrow">→</span>
-      <span class="box">GPU</span>
+      <span class="box">index.html</span><span class="arrow">→</span>
+      <span class="box">Stylo cascade</span><span class="arrow">→</span>
+      <span class="box">Taffy + parley layout</span><span class="arrow">→</span>
+      <span class="box">GPUI</span>
     </div>
     <div class="flow" style="margin-top:12px">
       <span class="box">main.js</span><span class="arrow">↔ QuickJS ↔</span>
@@ -183,7 +185,8 @@ document
       <tr><th></th><th>Electron</th><th>Tauri</th><th>hui</th></tr>
       <tr><td>Renderer</td><td>Bundled Chromium</td><td>System WebView</td><td class="hi">GPUI (native, GPU)</td></tr>
       <tr><td>JS engine</td><td>V8</td><td>The WebView's</td><td class="hi">QuickJS (embedded)</td></tr>
-      <tr><td>Hello-world size</td><td>~100 MB+</td><td>~2–10 MB</td><td class="hi">~3 MB</td></tr>
+      <tr><td>CSS engine</td><td>Chromium</td><td>The WebView's</td><td class="hi">Stylo (from Firefox)</td></tr>
+      <tr><td>Hello-world size</td><td>~100 MB+</td><td>~2–10 MB</td><td class="hi">~9 MB</td></tr>
       <tr><td>Same look on every OS</td><td>Yes</td><td>No</td><td class="hi">Yes</td></tr>
       <tr><td>Runs real websites</td><td>Yes</td><td>Yes</td><td class="hi">No, by design</td></tr>
     </table></div>
@@ -191,7 +194,7 @@ document
 
   <section>
     <h2>Status</h2>
-    <p class="lead">hui is an early experiment, tested on macOS. It supports click events, a small DOM API and a set of Tailwind-style classes. Next: <code>createElement</code>, timers, <code>&lt;input&gt;</code>, <code>fetch</code> and hot reload. See the <a href="api/hui/">API docs</a> for everything that works today.</p>
+    <p class="lead">hui is an early experiment, tested on macOS. Real CSS layout, a DOM API with event bubbling, and text input work today. Next: timers and promises, <code>fetch</code>, ES modules, gradients and shadows, and scrolling. See the <a href="api/hui/">API docs</a> and the <a href="https://github.com/tcper/hui/blob/main/ROADMAP.md">roadmap</a>.</p>
   </section>
 
   <footer>

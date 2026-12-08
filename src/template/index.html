@@ -2,18 +2,40 @@
 <html>
 <head>
   <title>Hello hui</title>
+  <style>
+    body {
+      margin: 0;
+      padding: 24px;
+      font-family: system-ui, sans-serif;
+      color: #16181d;
+      background: #f7f7f8;
+    }
+    h1 { margin: 0 0 8px; font-size: 28px; }
+    p { margin: 0 0 20px; color: #5d6472; }
+    .counter { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
+    #count { font-size: 24px; font-weight: 700; }
+    button {
+      padding: 6px 14px;
+      margin-right: 8px;
+      border: 0;
+      border-radius: 6px;
+      background: #3355ff;
+      color: white;
+      font-size: 15px;
+    }
+    button:hover { background: #2443e0; }
+    button.secondary { background: #6b7280; }
+  </style>
 </head>
-<body class="p-6 flex flex-col gap-4 bg-[#f7f7f8]">
+<body>
   <h1>Hello, hui</h1>
-  <p>This page is index.html, drawn by GPUI. main.js makes it interactive.</p>
-  <div class="flex items-center gap-3">
+  <p>This page is index.html, laid out with real CSS and drawn by GPUI. main.js makes it interactive.</p>
+  <div class="counter">
     <span>Count:</span>
-    <span id="count" class="text-2xl font-bold">0</span>
+    <span id="count">0</span>
   </div>
-  <div>
-    <button id="inc">+1</button>
-    <button onclick="reset()" class="bg-[#6b7280]">Reset</button>
-  </div>
+  <button id="inc">+1</button>
+  <button id="reset" class="secondary" onclick="reset()">Reset</button>
   <script src="main.js"></script>
 </body>
 </html>

@@ -1,0 +1,39 @@
+<!doctype html>
+<html>
+<head>
+  <title>Todos</title>
+  <style>
+    body { margin: 0; padding: 32px; font-family: system-ui, sans-serif; background: #f4f5f8; color: #16181d; }
+    .app { max-width: 480px; margin: 0 auto; background: white; border: 1px solid #e3e5ea; border-radius: 12px; overflow: hidden; }
+    h1 { margin: 0; padding: 20px 20px 12px; font-size: 24px; }
+    #new { display: block; width: 100%; box-sizing: border-box; padding: 12px 20px; border: 0; border-top: 1px solid #e3e5ea; border-bottom: 1px solid #e3e5ea; font-size: 16px; }
+    ul { list-style: none; margin: 0; padding: 0; }
+    li { display: flex; align-items: center; gap: 12px; padding: 10px 20px; border-bottom: 1px solid #f0f1f4; }
+    li label { flex: 1; }
+    li.done label { color: #9aa1b0; text-decoration: line-through; }
+    li .delete { border: 0; background: transparent; color: #b91c1c; font-size: 18px; }
+    footer { display: flex; align-items: center; justify-content: space-between; padding: 10px 20px; color: #5d6472; font-size: 14px; }
+    .filters button { border: 1px solid transparent; background: transparent; border-radius: 6px; padding: 2px 8px; color: #5d6472; }
+    .filters button.selected { border-color: #3355ff; color: #3355ff; }
+    #clear { border: 0; background: transparent; color: #5d6472; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <h1>Todos</h1>
+    <input id="new" placeholder="What needs to be done?">
+    <ul id="list"></ul>
+    <footer id="footer" class="hidden">
+      <span id="count"></span>
+      <span class="filters">
+        <button data-filter="all" class="selected">All</button>
+        <button data-filter="active">Active</button>
+        <button data-filter="done">Done</button>
+      </span>
+      <button id="clear">Clear done</button>
+    </footer>
+  </div>
+  <script src="main.js"></script>
+</body>
+</html>

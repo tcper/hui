@@ -41,18 +41,39 @@ Results:
   conflicts). It compiles next to `gpui-pre` 0.3.16, which gpui-kit also uses. hui moves to
   `gpui-pre`.
 
-Gaps found, all in the drawing code:
+Gaps found, all in the drawing code (status after phase 1):
 
-- `font-style: italic` is not drawn.
-- List markers (`::marker`) are not drawn.
-- Margins on inline elements are not applied to text positions.
-- One border color is used for all four sides.
-- Text is drawn with GPUI's font lookup, not with the exact font that parley measured.
-  The fix is to draw parley's glyph runs with the same font.
+- Fixed: `font-style: italic`, text decorations, the border color of one-sided borders, and
+  text size on high-DPI screens (parley reports text in physical pixels).
+- Open: list markers (`::marker`) are not drawn.
+- Open: links with `margin-left` in a line of text overlap (see `examples/showcase` nav).
+- Open: GPUI has one border color per box, so boxes with different colors per side use the
+  first side's color.
+- Open: text is drawn with GPUI's font lookup, not with the exact font that parley
+  measured. The fix is to draw parley's glyph runs with the same font.
 
-## Phase 1: DOM in JavaScript
+## Phase 1: DOM in JavaScript — done
+
+Result: `examples/todo` (add, toggle, filter, clear, delete) works in a real window with
+real typing and clicks, and the same flow runs headlessly in `cargo test`.
+
+How it was built:
+
+- Blitz's `EventDriver` turns GPUI mouse and keyboard input into DOM events. It also does
+  hit testing, `:hover`, focus, click synthesis, checkbox toggling and text editing.
+- JS listeners run inside Blitz's event dispatch, so `preventDefault` and
+  `stopPropagation` reach Blitz's default actions.
+- Node ids cross into JS as numbers. Each node has one JS wrapper, so `===` works.
+- `document` is part of every event path, so listeners on `document` and `window` fire.
+- `change` is sent after `input` for checkboxes and radios.
+
+Left for later phases: `change` for text inputs, `KeyboardEvent.code`, wheel and scroll
+events, and drag and drop.
+
+The original plan for this phase:
 
 - Rust classes bound with `#[rquickjs::class]`, backed by blitz's `DocumentMutator`.
+  (Built instead as native functions over node ids with a JS wrapper layer, which was less code.)
 - `createElement`, `createTextNode`, `appendChild`, `insertBefore`, `removeChild`,
   `replaceChild`, `cloneNode`, `textContent`, `innerHTML`.
 - `classList`, `dataset`, `el.style`, `querySelector`, `querySelectorAll`, tree navigation.

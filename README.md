@@ -2,41 +2,44 @@
 
 # hui
 
-**Write desktop apps in HTML + JS. Rendered natively by GPUI. No browser inside.**
+**Write desktop apps in HTML, CSS and JS. Drawn natively by GPUI. No browser inside.**
 
 [![crates.io](https://img.shields.io/crates/v/hui-rs.svg)](https://crates.io/crates/hui-rs)
 [![docs.rs](https://img.shields.io/docsrs/hui-rs)](https://docs.rs/hui-rs)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Rust](https://img.shields.io/badge/rust-2024-orange.svg)
 ![Platform](https://img.shields.io/badge/platform-macOS-lightgrey.svg)
-![Binary size](https://img.shields.io/badge/binary-~3%20MB-brightgreen.svg)
+![Binary size](https://img.shields.io/badge/binary-~9%20MB-brightgreen.svg)
 ![Status](https://img.shields.io/badge/status-experimental-yellow.svg)
 
-**[Website](https://tcper.github.io/hui)** · **[API docs](https://tcper.github.io/hui/api/hui/)** · **[crates.io](https://crates.io/crates/hui-rs)**
+**[Website](https://tcper.github.io/hui)** · **[API docs](https://tcper.github.io/hui/api/hui/)** · **[Roadmap](ROADMAP.md)** · **[crates.io](https://crates.io/crates/hui-rs)**
 
-<img src="https://raw.githubusercontent.com/tcper/hui/main/docs/screenshot.png" alt="The hui starter app: a counter window drawn by GPUI from index.html" width="720">
+<img src="https://raw.githubusercontent.com/tcper/hui/main/docs/screenshot.png" alt="The todo example: a card with a text input, three todos with checkboxes and a filter bar, drawn by GPUI" width="570">
 
 </div>
 
 ---
 
-hui (**H**TML **UI**) turns an `index.html` and a `main.js` into a native desktop window.
-The HTML is parsed into [GPUI](https://www.gpui.rs) elements, the GPU-accelerated UI toolkit behind the [Zed](https://zed.dev) editor.
-The JavaScript runs in an embedded [QuickJS](https://bellard.org/quickjs/) engine with a small DOM API.
+hui (**H**TML **UI**) turns an `index.html`, its CSS and its JavaScript into a native desktop window.
 
-There is no WebView, no Chromium and no system browser. The whole runtime is one Rust binary of about **3 MB**.
+- **Real CSS.** The page is styled and laid out by [Blitz](https://github.com/DioxusLabs/blitz): the cascade comes from Stylo (Firefox's style engine), and block, inline, flex and grid layout come from Taffy and parley.
+- **Native drawing.** [GPUI](https://www.gpui.rs), the GPU-accelerated UI toolkit behind the [Zed](https://zed.dev) editor, draws the result.
+- **A real DOM.** Scripts run in an embedded [QuickJS](https://bellard.org/quickjs/) engine with `createElement`, `querySelector`, `classList`, event capture and bubbling, and typing into `<input>`.
+
+There is no WebView, no Chromium and no system browser. The whole runtime is one Rust binary of about **9 MB**.
 
 ## Why
 
 | | Electron | Tauri | **hui** |
 |---|---|---|---|
 | Renderer | Bundled Chromium | System WebView | **GPUI (native, GPU)** |
+| CSS engine | Chromium | The WebView's | **Stylo (from Firefox)** |
 | JS engine | V8 | The WebView's | **QuickJS (embedded)** |
-| Hello-world size | ~100 MB+ | ~2–10 MB | **~3 MB** |
-| Looks the same on every OS | Yes | No (three engines) | Yes (one renderer) |
-| Runs real websites | Yes | Yes | **No**, by design |
+| Hello-world size | ~100 MB+ | ~2–10 MB | **~9 MB** |
+| Looks the same on every OS | Yes | No (three engines) | Yes (one engine) |
+| Runs real websites | Yes | Yes | **No**, it runs apps |
 
-hui is not a browser. It is for small apps that you want to describe with familiar HTML, classes and a bit of JS, without shipping a web engine.
+hui is not a browser. It is for desktop apps that you want to write with HTML, CSS and JavaScript, without shipping a web engine.
 
 ## Quick start
 
@@ -56,6 +59,13 @@ cd myapp
 hui run
 ```
 
+Or try the examples in this repository:
+
+```sh
+hui run examples/todo        # a todo app: input, checkboxes, filters
+hui run examples/showcase    # grid, flex, custom properties, calc()
+```
+
 ## Hello, hui
 
 `index.html`
@@ -65,17 +75,22 @@ hui run
 <html>
 <head>
   <title>Hello hui</title>
+  <style>
+    body { padding: 24px; font-family: system-ui, sans-serif; background: #f7f7f8; }
+    .counter { display: flex; align-items: center; gap: 12px; }
+    #count { font-size: 24px; font-weight: 700; }
+    button { padding: 6px 14px; border: 0; border-radius: 6px; background: #3355ff; color: white; }
+    button:hover { background: #2443e0; }
+  </style>
 </head>
-<body class="p-6 flex flex-col gap-4 bg-[#f7f7f8]">
+<body>
   <h1>Hello, hui</h1>
-  <div class="flex items-center gap-3">
+  <div class="counter">
     <span>Count:</span>
-    <span id="count" class="text-2xl font-bold">0</span>
+    <span id="count">0</span>
   </div>
-  <div>
-    <button id="inc">+1</button>
-    <button onclick="reset()" class="bg-[#6b7280]">Reset</button>
-  </div>
+  <button id="inc">+1</button>
+  <button onclick="reset()">Reset</button>
   <script src="main.js"></script>
 </body>
 </html>
@@ -125,104 +140,66 @@ Or open a folder at runtime with `hui::run("ui")`, or scaffold one with `hui::cr
 ## How it works
 
 ```
-index.html ──html5ever──▶ DOM (Rust arena) ──render──▶ GPUI elements ──▶ GPU
-                              ▲      │
-              textContent,    │      │ click
-              setAttribute    │      ▼
-main.js ──────────────── QuickJS ◀── __dispatch(node, "click")
+index.html ──▶ Blitz: html5ever → Stylo (cascade) → Taffy + parley (layout) ──▶ GPUI draws boxes and text
+                 ▲                                         │
+                 │ DOM mutations                           │ mouse and keyboard
+                 │                                         ▼
+main.js ──▶ QuickJS ◀──── capture / target / bubble ── Blitz event driver (hit testing, focus, input editing)
 ```
 
-1. **Parse.** `index.html` is parsed with `html5ever` into a small DOM that Rust owns.
-2. **Script.** QuickJS runs a prelude that defines `document`, `Element` and `console`, then your scripts.
-3. **Render.** Each frame, the DOM is walked into GPUI `div`s. Tag defaults and classes become GPUI style calls.
-4. **Events.** A click calls back into JS, your handler changes the DOM, and GPUI redraws.
+1. **Parse and style.** Blitz parses the HTML and applies every stylesheet with Stylo.
+2. **Script.** QuickJS runs a prelude that defines `document`, `Element`, `Event` and `console`, then your scripts.
+3. **Lay out and draw.** Blitz computes every box and every line of text. GPUI draws them at those positions.
+4. **Events.** GPUI's mouse and keyboard input goes to Blitz, which hit-tests, updates `:hover` and focus, edits text inputs, and produces DOM events. Each event runs through your listeners, and the page is laid out and drawn again.
 
-## What's supported
+## What works today
 
-### HTML
+- **CSS:** selectors, the cascade, custom properties, `calc()`, block, inline, flex and grid layout, absolute positioning, `:hover`. Drawn: solid backgrounds, borders, `border-radius`, `opacity`, text color, weight, style and decorations, checkboxes, input placeholders and the caret.
+- **DOM:** finding (`querySelector`, `closest`), tree changes (`createElement`, `append`, `insertBefore`, `remove`, `cloneNode`), content (`textContent`, `innerHTML`), attributes (`classList`, `dataset`, `style`), forms (`value`, `checked`, `focus`), and layout (`getBoundingClientRect`).
+- **Events:** capture, target and bubble phases, `preventDefault`, `stopPropagation`, `once`, inline `on*` handlers, and mouse, click, keyboard, `input`, `change`, focus and blur events.
 
-| Tags | Behavior |
-|---|---|
-| `div`, `p`, `section`, … | Block layout |
-| `h1` `h2` `h3` | Large bold text |
-| `span` `a` `b` `strong` `i` `em` `code` `label` `small` | Inline. Mixed with text, they flow in a row |
-| `button` | A styled, clickable button |
-| `title` | The window title |
-| `script` | `src="..."` or inline, run in document order |
-
-### JavaScript
-
-```js
-document.getElementById(id)
-el.textContent            // get / set
-el.className              // get / set
-el.getAttribute(name)
-el.setAttribute(name, value)
-el.addEventListener("click", fn)
-<button onclick="...">    // inline handlers, with `event` and `this`
-console.log(...)
-```
-
-### Classes (Tailwind-style)
-
-| Group | Classes |
-|---|---|
-| Layout | `flex` `flex-col` `flex-row` `flex-wrap` `flex-1` `grow` `shrink-0` `hidden` `overflow-hidden` |
-| Alignment | `items-{start,center,end}` `justify-{start,center,end,between}` |
-| Spacing | `p-N` `px-N` `py-N` `pt/pb/pl/pr-N` `m-N` `mx/my/mt/mb/ml/mr-N` `gap-N` `gap-x-N` `gap-y-N` (N × 0.25 rem, or `px`) |
-| Size | `w-N` `h-N` `size-N` `w-full` `h-full` `size-full` |
-| Text | `text-{xs,sm,base,lg,xl,2xl,3xl}` `font-{medium,semibold,bold}` `italic` `underline` `text-{left,center,right}` |
-| Color | `bg-*` `text-*` `border-*` with `[#rrggbb]` or `white` `black` `gray` `red` `green` `blue` `yellow` `purple` `transparent` |
-| Shape | `rounded` `rounded-{md,lg,xl,full}` `border` `border-2` `cursor-pointer` |
-
-Unknown classes are ignored.
-
-## Roadmap
-
-- [ ] `document.createElement`, `appendChild`, `removeChild`
-- [ ] `setTimeout` / `setInterval`
-- [ ] `<input>` and `<textarea>`
-- [ ] `fetch`
-- [ ] Hot reload on file save
-- [ ] More events (`input`, `keydown`, `mouseenter`)
-- [ ] `hui build`: bundle a project into one app binary (today: use the library with `include_str!`)
-- [ ] Linux and Windows testing
+The full list is in the [API docs](https://tcper.github.io/hui/api/hui/). What comes next is in the [roadmap](ROADMAP.md): timers and promises, `fetch`, ES modules, gradients and shadows, scrolling, and the React, Vue and Svelte TodoMVCs.
 
 ## Project layout
 
 ```
 src/
-├── lib.rs          Public API (App, run, create) and the GPUI renderer
+├── lib.rs          Public API (App, run, create) and the GPUI window
 ├── main.rs         The `hui` CLI
-├── dom.rs          HTML parsing, the DOM, and the QuickJS bindings
-├── prelude.js      The JS-side DOM API
-├── style.rs        Tag defaults and the class → GPUI mapping
+├── dom.rs          The Blitz document, the QuickJS DOM bindings, and event dispatch
+├── prelude.js      The JS-side DOM: Node, Element, Event, document
+├── render.rs       Draws Blitz's boxes and text with GPUI
 └── template/       The project that `hui create` writes
+examples/
+├── todo/           A todo app, also used as a test
+└── showcase/       A CSS layout showcase
 ```
-
-## Documentation
-
-The website is **[tcper.github.io/hui](https://tcper.github.io/hui)**.
-The full guide and API reference are at [tcper.github.io/hui/api/hui](https://tcper.github.io/hui/api/hui/) and on [docs.rs/hui-rs](https://docs.rs/hui-rs): supported tags, the JavaScript API, every class, and the page lifecycle.
 
 ## Development
 
 ```sh
-cargo test               # parses the template, clicks, and checks the DOM
-cargo run -- run path/to/project
-cargo build --release    # ~3 MB binary in target/release/hui
+cargo test               # loads pages, types and clicks through Blitz, checks the DOM
+cargo run -- run examples/todo
+cargo build --release    # ~9 MB binary in target/release/hui
 ```
 
 GPUI is built with its `runtime_shaders` feature, so you do not need Xcode's Metal Toolchain.
 
 ## Status
 
-The latest release is **v0.1.1**, on [crates.io](https://crates.io/crates/hui-rs) and as a [GitHub tag](https://github.com/tcper/hui/releases/tag/v0.1.1).
+The latest release is **v0.1.1**, on [crates.io](https://crates.io/crates/hui-rs) and as a [GitHub tag](https://github.com/tcper/hui/releases/tag/v0.1.1). `main` has the 0.2 work described here, which is not released yet.
 
-hui is an early experiment. Until 1.0, minor versions may break the API, and the HTML/CSS/DOM coverage is small on purpose.
+hui is an early experiment. Until 1.0, minor versions may break the API.
 Issues and pull requests are welcome.
 
 ## Changelog
+
+### 0.2.0 (unreleased)
+
+- Real CSS: pages are styled and laid out by Blitz (Stylo, Taffy, parley). The Tailwind-style class mapping from 0.1 is removed; use a `<style>` block or any CSS.
+- A real DOM in JavaScript: tree changes, `querySelector`, `classList`, `dataset`, `style`, and events with capture and bubbling.
+- Keyboard input and text editing in `<input>`, checkboxes, `:hover` and focus.
+- GPUI is now `gpui-pre` 0.3, the version gpui-kit uses.
 
 ### 0.1.1
 
