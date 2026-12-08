@@ -9,6 +9,11 @@
     if (!w) {
       const t = D.type(id);
       w = t === 1 ? new Element(id) : t === 3 ? new Text(id) : t === 9 ? document : new Comment(id);
+      if (t === 1) {
+        const tag = D.tag(id);
+        if (tag === "select") Object.setPrototypeOf(w, selectProto);
+        else if (tag === "option") Object.setPrototypeOf(w, optionProto);
+      }
       wrappers.set(id, w);
     }
     return w;
@@ -177,7 +182,7 @@
     getOwnPropertyDescriptor(_, prop) { return { enumerable: true, configurable: true, value: this.get(_, prop) }; },
   });
 
-  const BOOLEAN = ["disabled", "hidden", "readonly", "required", "selected", "autofocus", "multiple"];
+  const BOOLEAN = ["disabled", "hidden", "readOnly", "required", "autofocus", "multiple", "noValidate"];
 
   class Element extends Node {
     get tagName() { return D.tag(this.__id).toUpperCase(); }
@@ -224,13 +229,55 @@
     get offsetHeight() { return this.getBoundingClientRect().height; }
     get clientWidth() { return this.offsetWidth; }
     get clientHeight() { return this.offsetHeight; }
-    get value() { return D.value(this.__id); }
-    set value(v) { D.setValue(this.__id, v == null ? "" : String(v)); }
+    get value() {
+      if (this.localName === "select") { const o = this.options[this.selectedIndex]; return o ? o.value : ""; }
+      if (this.localName === "option") return this.getAttribute("value") ?? this.textContent.trim();
+      if (this.localName === "input" && this.type === "range" && !this.hasAttribute("value")) {
+        const min = Number(this.min || 0), max = Number(this.max || 100);
+        return String(max < min ? min : min + (max - min) / 2);
+      }
+      if (this.localName === "input" && isToggle(this)) return this.getAttribute("value") ?? "on";
+      return D.value(this.__id);
+    }
+    set value(v) {
+      v = v == null ? "" : String(v);
+      if (this.localName === "select") { this.selectedIndex = this.options.findIndex((o) => o.value === v); return; }
+      if (this.localName === "option" || isToggle(this)) { this.setAttribute("value", v); return; }
+      D.setValue(this.__id, v);
+    }
+    get defaultValue() { return this.localName === "textarea" ? this.textContent : this.getAttribute("value") ?? ""; }
+    set defaultValue(v) { this.localName === "textarea" ? (this.textContent = v) : this.setAttribute("value", v); }
+    get defaultChecked() { return this.hasAttribute("checked"); }
+    set defaultChecked(v) { this.toggleAttribute("checked", !!v); }
+    get form() {
+      const id = this.getAttribute("form");
+      return id ? document.getElementById(id) : this.closest("form");
+    }
+    get control() {
+      if (this.localName !== "label") return undefined;
+      const id = this.getAttribute("for");
+      return id ? document.getElementById(id) : this.querySelector("input, select, textarea, button");
+    }
+    get labels() { return this.id ? document.querySelectorAll(`label[for="${this.id}"]`) : []; }
+    get elements() { return this.querySelectorAll("input, select, textarea, button, fieldset, output"); }
+    submit() { console.log(`[hui] form.submit(): hui does not navigate`); }
+    requestSubmit(submitter) { submitForm(this, submitter ?? null); }
+    reset() {
+      if (!fireOn(this, "reset", { bubbles: true, cancelable: true })) return;
+      for (const el of this.elements) {
+        if (isToggle(el)) D.setChecked(el.__id, el.hasAttribute("checked"));
+        else if (el.localName === "select") el.selectedIndex = 0;
+        else if (isTextField(el)) D.setValue(el.__id, "");
+      }
+    }
+    checkValidity() { return !this.required || (isToggle(this) ? this.checked : !!this.value); }
+    reportValidity() { return this.checkValidity(); }
+    setCustomValidity() {}
     get checked() { return D.checked(this.__id); }
     set checked(v) { D.setChecked(this.__id, !!v); }
     focus() { D.focus(this.__id); }
     blur() { if (D.focused() === this.__id) D.blur(); }
-    click() { this.dispatchEvent(new Event("click", { bubbles: true, cancelable: true })); }
+    click() { activate(pathOf(this), new Event("click", { bubbles: true, cancelable: true })); }
     insertAdjacentHTML(where, html) {
       const tmp = document.createElement("div");
       tmp.innerHTML = html;
@@ -240,9 +287,10 @@
     }
   }
   for (const name of BOOLEAN) {
+    const attr = name.toLowerCase();
     Object.defineProperty(Element.prototype, name, {
-      get() { return this.hasAttribute(name); },
-      set(v) { this.toggleAttribute(name, !!v); },
+      get() { return this.hasAttribute(attr); },
+      set(v) { this.toggleAttribute(attr, !!v); },
     });
   }
   Object.defineProperty(Element.prototype, "type", {
@@ -253,7 +301,7 @@
     },
     set(v) { this.setAttribute("type", v); },
   });
-  for (const name of ["href", "src", "name", "placeholder", "title", "alt", "htmlFor", "tabIndex"]) {
+  for (const name of ["href", "src", "name", "placeholder", "title", "alt", "htmlFor", "tabIndex", "min", "max", "step", "action", "method", "autocomplete", "pattern"]) {
     const attr = name === "htmlFor" ? "for" : name.toLowerCase();
     Object.defineProperty(Element.prototype, name, {
       get() { return this.getAttribute(attr) ?? ""; },
@@ -334,6 +382,116 @@
   };
 
   const isToggle = (el) => el?.localName === "input" && (el.type === "checkbox" || el.type === "radio");
+  const isTextField = (el) => (el?.localName === "input" && !isToggle(el) && !/^(submit|reset|button|image|file|range|color|hidden)$/.test(el.type)) || el?.localName === "textarea";
+  const isSubmitter = (el) => (el?.localName === "button" && el.type === "submit") || (el?.localName === "input" && /^(submit|image)$/.test(el.type));
+  const control = (el) => el?.closest?.("button, input, select, textarea") ?? null;
+  const pathOf = (el) => { const p = []; for (let n = el; n; n = n.parentNode) p.push(n.__id); return p; };
+  const fireOn = (el, type, init = { bubbles: true }) => el.dispatchEvent(new Event(type, init));
+
+  const submitForm = (form, submitter) => {
+    if (!form.hasAttribute("novalidate") && !submitter?.hasAttribute("formnovalidate")) {
+      const bad = form.elements.find((el) => !el.disabled && el.required && !(isToggle(el) ? el.checked : el.value));
+      if (bad) {
+        if (fireOn(bad, "invalid", { cancelable: true })) bad.focus();
+        return;
+      }
+    }
+    const ev = new Event("submit", { bubbles: true, cancelable: true });
+    ev.submitter = submitter ?? null;
+    if (form.dispatchEvent(ev)) console.log(`[hui] form submitted with no handler; hui does not navigate (action: ${form.getAttribute("action") ?? ""})`);
+  };
+
+  const activate = (path, event) => {
+    const target = wrap(path[0]);
+    const ctl = control(target);
+    if (ctl?.disabled) return 1;
+    const toggle = isToggle(ctl) ? ctl : null;
+    let group = [], before = [];
+    if (toggle) {
+      const radio = toggle.type === "radio";
+      group = radio && toggle.name ? document.querySelectorAll(`input[type=radio][name="${toggle.name}"]`) : [toggle];
+      before = group.map((el) => D.checked(el.__id));
+      if (radio) for (const el of group) D.setChecked(el.__id, el === toggle);
+      else D.setChecked(toggle.__id, !before[0]);
+    }
+    const flags = run(path, event);
+    if (event.defaultPrevented) {
+      group.forEach((el, i) => D.setChecked(el.__id, before[i]));
+      return flags | 1;
+    }
+    if (toggle) {
+      if (toggle.type === "checkbox" || !before[group.indexOf(toggle)]) {
+        fireOn(toggle, "input");
+        fireOn(toggle, "change");
+      }
+      return flags | 1;
+    }
+    if (isSubmitter(ctl) && ctl.form) {
+      submitForm(ctl.form, ctl);
+      return flags | 1;
+    }
+    if (ctl?.type === "reset" && ctl.form) {
+      ctl.form.reset();
+      return flags | 1;
+    }
+    const label = target.closest("label");
+    if (label && !ctl) {
+      const c = label.control;
+      if (c && !c.disabled) {
+        if (isToggle(c) || c.localName === "button") activate(pathOf(c), new Event("click", { bubbles: true, cancelable: true }));
+        else c.focus();
+      }
+      return flags | 1;
+    }
+    const select = target.closest("select");
+    if (select) {
+      select.focus();
+      D.openSelect(select.__id);
+      return flags | 1;
+    }
+    // Blitz's own label activation recurses forever for controls it does not handle (e.g. a
+    // range input inside its <label>), and labels are activated above, so skip it.
+    return label ? flags | 1 : flags;
+  };
+
+  const rangeValue = (el, clientX) => {
+    const r = el.getBoundingClientRect();
+    const min = Number(el.min || 0), max = Number(el.max || 100), step = Number(el.step || 1) || 1;
+    const t = Math.min(1, Math.max(0, (clientX - r.x) / (r.width || 1)));
+    return String(Math.min(max, Math.max(min, Math.round((min + t * (max - min)) / step) * step)));
+  };
+  let dragging = null;
+
+  const keyDefault = (target, event) => {
+    if (event.key === "Enter" && target.localName === "input" && isTextField(target) && target.form) {
+      const form = target.form;
+      const button = form.elements.find((el) => isSubmitter(el));
+      if (button) {
+        if (!button.disabled) activate(pathOf(button), new Event("click", { bubbles: true, cancelable: true }));
+      } else {
+        submitForm(form, null);
+      }
+      return true;
+    }
+    if (target.localName === "select" && /^(ArrowUp|ArrowDown)$/.test(event.key)) {
+      const i = target.selectedIndex + (event.key === "ArrowDown" ? 1 : -1);
+      if (i >= 0 && i < target.options.length) globalThis.__chooseOption(target.__id, i);
+      return true;
+    }
+    if (target.localName === "select" && /^( |Enter)$/.test(event.key)) {
+      D.openSelect(target.__id);
+      return true;
+    }
+    return false;
+  };
+
+  globalThis.__chooseOption = (selectId, index) => {
+    const select = wrap(selectId);
+    if (!select || select.selectedIndex === index) return;
+    select.selectedIndex = index;
+    fireOn(select, "input");
+    fireOn(select, "change");
+  };
 
   globalThis.__dispatch = (chain, type, bubbles, cancelable, detail) => {
     const event = new Event(type, { bubbles, cancelable });
@@ -341,22 +499,65 @@
     const root = D.root();
     const path = chain[chain.length - 1] === root ? chain : [...chain, root];
     const target = wrap(path[0]);
+    const ctl = control(target);
     if (type === "input" && isToggle(target)) return 0;
-    if (type !== "click" || !isToggle(target) || target.disabled) return run(path, event);
-
-    const radio = target.type === "radio";
-    const group = radio && target.name ? document.querySelectorAll(`input[type=radio][name="${target.name}"]`) : [target];
-    const before = group.map((el) => D.checked(el.__id));
-    if (radio) for (const el of group) D.setChecked(el.__id, el === target);
-    else D.setChecked(target.__id, !before[0]);
-    const flags = run(path, event);
-    if (event.defaultPrevented) group.forEach((el, i) => D.setChecked(el.__id, before[i]));
-    else if (radio ? !before[group.indexOf(target)] : true) {
-      run(path, new Event("input", { bubbles: true }));
-      run(path, new Event("change", { bubbles: true }));
+    if (type === "click") return activate(path, event);
+    if (ctl?.disabled && /^(mouse|pointer)(down|up)$|^dblclick$/.test(type)) return 1;
+    if (type === "pointerdown" && ctl?.type === "range") {
+      dragging = { el: ctl, start: ctl.value };
+      ctl.value = rangeValue(ctl, event.clientX);
+      fireOn(ctl, "input");
+    } else if (type === "pointermove" && dragging && event.buttons) {
+      const v = rangeValue(dragging.el, event.clientX);
+      if (v !== dragging.el.value) { dragging.el.value = v; fireOn(dragging.el, "input"); }
+    } else if (type === "pointerup" && dragging) {
+      if (dragging.el.value !== dragging.start) fireOn(dragging.el, "change");
+      dragging = null;
     }
-    return flags | 1;
+    const flags = run(path, event);
+    if (type === "keydown" && !event.defaultPrevented && keyDefault(target, event)) return flags | 1;
+    return flags;
   };
+
+  const optionsOf = (select) => select.querySelectorAll("option");
+  const selectProps = {
+    options: { get() { return optionsOf(this); } },
+    length: { get() { return optionsOf(this).length; } },
+    selectedIndex: {
+      get() {
+        const o = optionsOf(this);
+        const i = o.findIndex((x) => x.hasAttribute("selected"));
+        return i >= 0 ? i : this.multiple || !o.length ? -1 : 0;
+      },
+      set(i) { optionsOf(this).forEach((x, j) => x.toggleAttribute("selected", j === Number(i))); },
+    },
+    selectedOptions: {
+      get() {
+        const o = optionsOf(this);
+        return this.multiple ? o.filter((x) => x.hasAttribute("selected")) : [o[this.selectedIndex]].filter(Boolean);
+      },
+    },
+  };
+  const optionProps = {
+    text: { get() { return this.textContent.trim(); }, set(v) { this.textContent = v; } },
+    label: { get() { return this.getAttribute("label") ?? this.text; } },
+    index: { get() { const s = this.closest("select"); return s ? optionsOf(s).indexOf(this) : 0; } },
+    defaultSelected: { get() { return this.hasAttribute("selected"); } },
+    selected: {
+      get() {
+        const s = this.closest("select");
+        return s && !s.multiple ? s.selectedIndex === this.index : this.hasAttribute("selected");
+      },
+      set(v) {
+        const s = this.closest("select");
+        if (v && s && !s.multiple) s.selectedIndex = this.index;
+        else this.toggleAttribute("selected", !!v);
+      },
+    },
+  };
+
+  const selectProto = Object.create(Element.prototype, selectProps);
+  const optionProto = Object.create(Element.prototype, optionProps);
 
   class Document extends Node {
     get documentElement() { return this.querySelector("html"); }
@@ -559,6 +760,39 @@
     toJSON() { return this.href; }
   }
   globalThis.URL = URL;
+
+  class FormData {
+    constructor(form, submitter) {
+      this.__l = [];
+      if (!form) return;
+      for (const el of form.elements) {
+        if (!el.name || el.disabled || el.localName === "fieldset" || el.localName === "output") continue;
+        if ((el.localName === "button" || /^(submit|button|reset|image|file)$/.test(el.type)) && el !== submitter) continue;
+        if (isToggle(el) && !el.checked) continue;
+        if (el.localName === "select") { for (const o of el.selectedOptions) this.append(el.name, o.value); continue; }
+        this.append(el.name, el.value);
+      }
+    }
+    append(k, v) { this.__l.push([String(k), String(v)]); }
+    get(k) { return this.__l.find((e) => e[0] === k)?.[1] ?? null; }
+    getAll(k) { return this.__l.filter((e) => e[0] === k).map((e) => e[1]); }
+    has(k) { return this.__l.some((e) => e[0] === k); }
+    set(k, v) { this.delete(k); this.append(k, v); }
+    delete(k) { this.__l = this.__l.filter((e) => e[0] !== k); }
+    entries() { return this.__l[Symbol.iterator](); }
+    keys() { return this.__l.map((e) => e[0])[Symbol.iterator](); }
+    values() { return this.__l.map((e) => e[1])[Symbol.iterator](); }
+    forEach(fn) { this.__l.forEach(([k, v]) => fn(v, k, this)); }
+    [Symbol.iterator]() { return this.entries(); }
+  }
+  globalThis.FormData = FormData;
+  globalThis.Option = function Option(text = "", value, defaultSelected = false, selected = false) {
+    const o = document.createElement("option");
+    o.textContent = text;
+    if (value !== undefined) o.setAttribute("value", value);
+    if (defaultSelected || selected) o.setAttribute("selected", "");
+    return o;
+  };
   globalThis.URLSearchParams = URLSearchParams;
 
   class Headers {
@@ -653,6 +887,11 @@
   globalThis.prompt = () => null;
   globalThis.getSelection = () => ({ rangeCount: 0, removeAllRanges() {}, addRange() {} });
   class HTMLIFrameElement extends Element {}
+  Object.assign(selectProto, {
+    add(option, before) { this.insertBefore(option, typeof before === "number" ? this.options[before] ?? null : before ?? null); },
+    remove(i) { if (typeof i === "number") this.options[i]?.remove(); else Element.prototype.remove.call(this); },
+    item(i) { return this.options[i] ?? null; },
+  });
   for (const name of ["HTMLInputElement", "HTMLButtonElement", "HTMLDivElement", "HTMLSpanElement", "HTMLFormElement", "HTMLAnchorElement", "HTMLTextAreaElement", "HTMLSelectElement", "HTMLOptionElement", "HTMLLabelElement", "HTMLImageElement", "HTMLUListElement", "HTMLLIElement", "SVGElement"]) globalThis[name] = Element;
   Object.assign(globalThis, { HTMLIFrameElement, Comment, Window: Object, EventTarget: Node });
   document.defaultView = globalThis;

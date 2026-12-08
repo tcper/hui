@@ -81,12 +81,15 @@
 //! | Content | `textContent`, `innerHTML`, `outerHTML`, `insertAdjacentHTML` |
 //! | Attributes | `getAttribute`, `setAttribute`, `removeAttribute`, `toggleAttribute`, `id`, `className`, `classList`, `dataset` |
 //! | Style | `el.style.*`, `style.setProperty`, `getComputedStyle` |
-//! | Forms | `value`, `checked`, `focus()`, `blur()` |
+//! | Forms | `value`, `checked`, `focus()`, `blur()`, `form`, `elements`, `requestSubmit()`, `reset()`, `FormData`, `options`, `selectedIndex`, `new Option()`, `label.control` |
 //! | Layout | `getBoundingClientRect`, `offsetWidth`, `offsetHeight` |
 //! | Events | `addEventListener` with `capture` and `once`, `removeEventListener`, `dispatchEvent`, `preventDefault`, `stopPropagation`, inline `on*` attributes |
 //!
 //! Events follow the DOM order: capture from the document down, the target, then bubbling
-//! up. Mouse, pointer, click, double-click, keyboard, `input`, `change` (checkboxes and
+//! up. Clicks follow the browser's activation order: checkboxes and radios flip first, then
+//! listeners run, then the default action (submit, reset, label, select), unless prevented.
+//! A `submit` event is sent for submit buttons and Enter in a text field; hui never
+//! navigates away. `<select>` opens a popup list, and IME input works in text fields. Mouse, pointer, click, double-click, keyboard, `input`, `change` (checkboxes and
 //! radios), focus and blur events are sent. Typing into `<input>` and `<textarea>` works.
 //!
 //! # Web APIs
@@ -122,7 +125,7 @@ mod files;
 mod render;
 
 use blitz_traits::events::{
-    BlitzKeyEvent, BlitzPointerEvent, BlitzPointerId, BlitzWheelDelta, BlitzWheelEvent, KeyState,
+    BlitzImeEvent, BlitzKeyEvent, BlitzPointerEvent, BlitzPointerId, BlitzWheelDelta, BlitzWheelEvent, KeyState,
     MouseEventButton, MouseEventButtons,
     PointerCoords, PointerDetails, UiEvent,
 };
@@ -270,6 +273,7 @@ struct View {
     reported: usize,
     wake: Option<(Instant, Task<()>)>,
     caches: render::Caches,
+    marked: Option<std::ops::Range<usize>>,
 }
 
 fn mods(m: &Modifiers) -> keyboard_types::Modifiers {
@@ -301,23 +305,27 @@ fn pointer(pos: Point<Pixels>, button: Option<MouseButton>, pressed: bool, m: &M
     }
 }
 
+fn key_name(key: &str) -> Option<&'static str> {
+    Some(match key {
+        "enter" => "Enter",
+        "backspace" => "Backspace",
+        "delete" => "Delete",
+        "left" => "ArrowLeft",
+        "right" => "ArrowRight",
+        "up" => "ArrowUp",
+        "down" => "ArrowDown",
+        "escape" => "Escape",
+        "tab" => "Tab",
+        "home" => "Home",
+        "end" => "End",
+        "pageup" => "PageUp",
+        "pagedown" => "PageDown",
+        _ => return None,
+    })
+}
+
 fn key_event(k: &Keystroke, state: KeyState) -> BlitzKeyEvent {
-    let named = match k.key.as_str() {
-        "enter" => Some("Enter"),
-        "backspace" => Some("Backspace"),
-        "delete" => Some("Delete"),
-        "left" => Some("ArrowLeft"),
-        "right" => Some("ArrowRight"),
-        "up" => Some("ArrowUp"),
-        "down" => Some("ArrowDown"),
-        "escape" => Some("Escape"),
-        "tab" => Some("Tab"),
-        "home" => Some("Home"),
-        "end" => Some("End"),
-        "pageup" => Some("PageUp"),
-        "pagedown" => Some("PageDown"),
-        _ => None,
-    };
+    let named = key_name(&k.key);
     let text = k.key_char.clone().unwrap_or_else(|| if k.key == "space" { " ".into() } else { k.key.clone() });
     let key = match named {
         Some(n) => n.parse().unwrap_or(Key::Character(text.clone())),
@@ -339,12 +347,152 @@ impl View {
     fn new(page: Page, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        View { page, focus, reported: 0, wake: None, caches: Default::default() }
+        View { page, focus, reported: 0, wake: None, caches: Default::default(), marked: None }
+    }
+
+    fn editing_text(&self) -> bool {
+        let doc = self.page.doc.borrow();
+        doc.get_focussed_node_id()
+            .and_then(|id| doc.get_node(id))
+            .and_then(|n| n.element_data())
+            .is_some_and(|e| e.text_input_data().is_some())
+    }
+
+    fn caret_bounds(&self) -> Option<Bounds<Pixels>> {
+        let doc = self.page.doc.borrow();
+        let id = doc.get_focussed_node_id()?;
+        let node = doc.get_node(id)?;
+        let input = node.element_data()?.text_input_data()?;
+        let rect = doc.get_client_bounding_rect(id)?;
+        let l = node.final_layout();
+        let k = 1.0 / doc.viewport().hidpi_scale;
+        let caret = input.editor.cursor_geometry(1.0)?;
+        Some(Bounds::new(
+            point(
+                px(rect.x as f32 + l.padding.left + l.border.left + caret.x0 as f32 * k),
+                px(rect.y as f32 + l.padding.top + l.border.top + caret.y0 as f32 * k),
+            ),
+            size(px(1.0), px(((caret.y1 - caret.y0) as f32 * k).max(1.0))),
+        ))
+    }
+
+    fn select_popup(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let select = self.page.open_select.get()?;
+        let doc = self.page.doc.borrow();
+        let rect = doc.get_client_bounding_rect(select)?;
+        let options = render::select_options(&doc, select);
+        drop(doc);
+        let chosen = options.iter().position(|o| o.2).unwrap_or(0);
+        Some(
+            div()
+                .id("hui-select-popup")
+                .absolute()
+                .left(px(rect.x as f32))
+                .top(px((rect.y + rect.height) as f32 + 2.0))
+                .min_w(px(rect.width as f32))
+                .py_1()
+                .bg(white())
+                .border_1()
+                .border_color(rgb(0xd1d5db))
+                .rounded_md()
+                .shadow_lg()
+                .text_size(px(13.0))
+                .text_color(rgb(0x16181d))
+                .children(options.into_iter().map(|(i, label, _)| {
+                    div()
+                        .id(("hui-option", i))
+                        .px_3()
+                        .py_1()
+                        .whitespace_nowrap()
+                        .when(i == chosen, |d| d.bg(rgb(0x3355ff)).text_color(white()))
+                        .when(i != chosen, |d| d.hover(|h| h.bg(rgb(0xe5e7eb))))
+                        .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.page.open_select.set(None);
+                            this.page.choose_option(select, i);
+                            cx.notify();
+                        }))
+                        .child(label)
+                }))
+                .into_any_element(),
+        )
     }
 
     fn send(&mut self, event: UiEvent, cx: &mut Context<Self>) {
         self.page.handle(event);
         cx.notify();
+    }
+}
+
+fn utf16_to_byte(s: &str, utf16: usize) -> usize {
+    let mut units = 0;
+    for (i, c) in s.char_indices() {
+        if units >= utf16 {
+            return i;
+        }
+        units += c.len_utf16();
+    }
+    s.len()
+}
+
+impl EntityInputHandler for View {
+    fn text_for_range(&mut self, _: std::ops::Range<usize>, _: &mut Option<std::ops::Range<usize>>, _: &mut Window, _: &mut Context<Self>) -> Option<String> {
+        None
+    }
+
+    fn selected_text_range(&mut self, _: bool, _: &mut Window, _: &mut Context<Self>) -> Option<UTF16Selection> {
+        Some(UTF16Selection { range: 0..0, reversed: false })
+    }
+
+    fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<std::ops::Range<usize>> {
+        self.marked.clone()
+    }
+
+    fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        if self.marked.take().is_some() {
+            self.send(UiEvent::Ime(BlitzImeEvent::Preedit(String::new(), None)), cx);
+        }
+    }
+
+    fn replace_text_in_range(&mut self, _: Option<std::ops::Range<usize>>, text: &str, _: &mut Window, cx: &mut Context<Self>) {
+        if self.marked.take().is_some() {
+            self.send(UiEvent::Ime(BlitzImeEvent::Commit(text.to_string())), cx);
+            return;
+        }
+        for state in [KeyState::Pressed, KeyState::Released] {
+            let event = BlitzKeyEvent {
+                key: Key::Character(text.to_string()),
+                code: Code::Unidentified,
+                modifiers: keyboard_types::Modifiers::empty(),
+                location: Location::Standard,
+                is_auto_repeating: false,
+                is_composing: false,
+                state,
+                text: Some(text.into()),
+            };
+            self.send(if state == KeyState::Pressed { UiEvent::KeyDown(event) } else { UiEvent::KeyUp(event) }, cx);
+        }
+    }
+
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        _: Option<std::ops::Range<usize>>,
+        text: &str,
+        selected: Option<std::ops::Range<usize>>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.marked = (!text.is_empty()).then(|| 0..text.encode_utf16().count());
+        let cursor = selected.map(|r| (utf16_to_byte(text, r.start), utf16_to_byte(text, r.end)));
+        self.send(UiEvent::Ime(BlitzImeEvent::Preedit(text.to_string(), cursor)), cx);
+    }
+
+    fn bounds_for_range(&mut self, _: std::ops::Range<usize>, element: Bounds<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<Bounds<Pixels>> {
+        self.caret_bounds().map(|b| Bounds::new(element.origin + b.origin, b.size))
+    }
+
+    fn character_index_for_point(&mut self, _: Point<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
+        None
     }
 }
 
@@ -383,18 +531,29 @@ impl Render for View {
             -scroll.y as f32,
             &mut boxes,
         );
-        let canvas = render::canvas_color(&doc);
+        let page_bg = render::canvas_color(&doc);
         drop(doc);
 
         let errors = self.page.errors.clone();
+        let popup = self.select_popup(cx);
+        let ime = self.editing_text().then(|| {
+            let (focus, entity) = (self.focus.clone(), cx.entity());
+            canvas(|_, _, _| (), move |bounds, _, window, cx| {
+                window.handle_input(&focus, ElementInputHandler::new(bounds, entity.clone()), cx);
+            })
+            .absolute()
+            .size_full()
+        });
         div()
             .id("hui-root")
             .size_full()
             .relative()
             .overflow_hidden()
-            .bg(canvas)
+            .bg(page_bg)
             .track_focus(&self.focus)
             .children(boxes)
+            .children(ime)
+            .children(popup)
             .when(!errors.is_empty(), |d| {
                 d.child(
                     div()
@@ -415,6 +574,10 @@ impl Render for View {
             }))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, e: &MouseDownEvent, window, cx| {
                 window.focus(&this.focus, cx);
+                if this.page.open_select.take().is_some() {
+                    cx.notify();
+                    return;
+                }
                 this.send(UiEvent::PointerDown(pointer(e.position, Some(e.button), true, &e.modifiers)), cx);
             }))
             .on_mouse_up(MouseButton::Left, cx.listener(|this, e: &MouseUpEvent, _, cx| {
@@ -441,7 +604,16 @@ impl Render for View {
                 );
             }))
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
-                this.send(UiEvent::KeyDown(key_event(&e.keystroke, KeyState::Pressed)), cx);
+                let k = &e.keystroke;
+                if k.key == "escape" && this.page.open_select.take().is_some() {
+                    cx.notify();
+                    return;
+                }
+                let printable = k.key_char.is_some() && !k.modifiers.control && !k.modifiers.platform && key_name(&k.key).is_none();
+                if this.marked.is_some() || (printable && this.editing_text()) {
+                    return;
+                }
+                this.send(UiEvent::KeyDown(key_event(k, KeyState::Pressed)), cx);
             }))
             .on_key_up(cx.listener(|this, e: &KeyUpEvent, _, cx| {
                 this.send(UiEvent::KeyUp(key_event(&e.keystroke, KeyState::Released)), cx);

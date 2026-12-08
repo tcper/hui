@@ -1,0 +1,47 @@
+<!doctype html>
+<html>
+<head>
+  <title>Sign in</title>
+  <style>
+    body { margin: 0; padding: 32px; font-family: system-ui, sans-serif; background: #f4f5f8; color: #16181d; }
+    form { max-width: 420px; margin: 0 auto; background: white; border: 1px solid #e3e5ea; border-radius: 12px; padding: 24px; display: flex; flex-direction: column; gap: 14px; }
+    h1 { margin: 0 0 4px; font-size: 22px; }
+    label.field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: #5d6472; }
+    input[type=email], input[type=password], textarea { padding: 8px 10px; border: 1px solid #c9ced8; border-radius: 6px; font: 15px system-ui, sans-serif; color: #16181d; }
+    textarea { height: 56px; }
+    .row { display: flex; align-items: center; gap: 16px; font-size: 14px; }
+    #remember:checked + span { color: rgb(0, 128, 0); font-weight: 600; }
+    .actions { display: flex; gap: 8px; }
+    button { padding: 8px 16px; border: 0; border-radius: 6px; font-size: 15px; background: #3355ff; color: white; }
+    button[type=reset] { background: #e5e7eb; color: #16181d; }
+    #errors { color: #b91c1c; font-size: 13px; min-height: 18px; }
+    pre { margin: 0; padding: 10px; background: #f3f4f7; border-radius: 6px; font-size: 12px; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <form id="login">
+    <h1>Sign in</h1>
+    <label class="field">Email <input id="email" name="email" type="email" required placeholder="you@example.com"></label>
+    <label class="field">Password <input id="password" name="password" type="password" required placeholder="At least 8 characters"></label>
+    <label class="field">Role
+      <select id="role" name="role">
+        <option value="student">Student</option>
+        <option value="teacher">Teacher</option>
+        <option value="admin">Admin</option>
+      </select>
+    </label>
+    <div class="row">
+      Plan
+      <label><input type="radio" name="plan" value="free" checked> Free</label>
+      <label><input id="pro" type="radio" name="plan" value="pro"> Pro</label>
+    </div>
+    <label class="row"><input id="remember" type="checkbox" name="remember"><span>Remember me</span></label>
+    <label class="field">Bio <textarea id="bio" name="bio"></textarea></label>
+    <label class="field">Experience (years) <input id="years" name="years" type="range" min="0" max="20" value="2"></label>
+    <div id="errors"></div>
+    <div class="actions"><button id="submit" type="submit">Sign in</button><button type="reset">Clear</button></div>
+    <pre id="result">Not submitted yet.</pre>
+  </form>
+  <script src="main.js"></script>
+</body>
+</html>

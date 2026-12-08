@@ -15,6 +15,23 @@ use std::{cell::Cell, cell::RefCell, fs, path::PathBuf, ptr, rc::Rc};
 
 const PRELUDE: &str = include_str!("prelude.js");
 
+const UA_CSS: &str = r#"
+select {
+    display: inline-block;
+    box-sizing: border-box;
+    min-width: 10em;
+    min-height: 1.9em;
+    padding: 3px 26px 3px 8px;
+    border: 1px solid #9ca3af;
+    border-radius: 5px;
+    background: #fff;
+    font: 13px system-ui, sans-serif;
+    vertical-align: middle;
+}
+select:focus { outline: 2px solid #4D90FE; }
+input[type="range"] { display: inline-block; width: 130px; height: 18px; vertical-align: middle; border: 0; background: transparent; }
+"#;
+
 thread_local! {
     // Points at the document while blitz's EventDriver holds it mutably, so JS listeners
     // called from inside event dispatch can still read and change the DOM.
@@ -65,7 +82,7 @@ fn detach(d: &mut BaseDocument, id: NodeId) {
     }
 }
 
-fn bind<'js>(ctx: &Ctx<'js>, doc: &SharedDoc) -> rquickjs::Result<()> {
+fn bind<'js>(ctx: &Ctx<'js>, doc: &SharedDoc, open_select: &Rc<Cell<Option<NodeId>>>) -> rquickjs::Result<()> {
     let o = Object::new(ctx.clone())?;
     macro_rules! native {
         ($name:literal, |$d:ident $(, $a:ident : $t:ty)*| $body:expr) => {{
@@ -209,9 +226,19 @@ fn bind<'js>(ctx: &Ctx<'js>, doc: &SharedDoc) -> rquickjs::Result<()> {
             .unwrap_or_default()
     });
     native!("setValue", |d, id: f64, v: String| {
-        if exists(d, id) {
-            d.mutate().set_attribute(nid(id), attr_qual("value"), &v);
+        let Some(node) = d.get_node(nid(id)) else { return };
+        let textarea = node.element_data().is_some_and(|e| &*e.name.local == "textarea");
+        let has_editor = node.element_data().is_some_and(|e| e.text_input_data().is_some());
+        if textarea && !has_editor {
+            let kids: Vec<NodeId> = node.children.to_vec();
+            let mut m = d.mutate();
+            for k in kids {
+                m.remove_node(k);
+            }
+            let t = m.create_text_node(&v);
+            m.append_children(nid(id), &[t]);
         }
+        d.mutate().set_attribute(nid(id), attr_qual("value"), &v);
     });
     native!("checked", |d, id: f64| d
         .get_node(nid(id))
@@ -219,14 +246,17 @@ fn bind<'js>(ctx: &Ctx<'js>, doc: &SharedDoc) -> rquickjs::Result<()> {
         .and_then(|e| e.checkbox_input_checked())
         .unwrap_or(false));
     native!("setChecked", |d, id: f64, on: bool| {
-        if let Some(c) = d
-            .get_node_mut(nid(id))
-            .and_then(|n| n.element_data_mut())
-            .and_then(|e| e.checkbox_input_checked_mut())
-        {
-            *c = on;
+        if exists(d, id) {
+            d.snapshot_node_and(nid(id), style_dom::ElementState::CHECKED, |node| {
+                if let Some(el) = node.element_data_mut() {
+                    el.set_checkbox_input_checked(on);
+                }
+                node.mark_ancestors_dirty();
+            });
         }
     });
+    let open = open_select.clone();
+    o.set("openSelect", Function::new(ctx.clone(), move |id: f64| open.set(Some(nid(id))))?)?;
     native!("focus", |d, id: f64| {
         if exists(d, id) {
             d.set_focus_to(nid(id));
@@ -371,6 +401,8 @@ pub struct Page {
     timers: Rc<RefCell<Vec<Timer>>>,
     fetch_rx: mpsc::Receiver<FetchDone>,
     fetches: Rc<Cell<usize>>,
+    /// The `<select>` whose option list should be shown, set when JS opens one.
+    pub open_select: Rc<Cell<Option<NodeId>>>,
     js: JsContext,
     _rt: Runtime,
 }
@@ -434,6 +466,10 @@ impl Page {
     pub fn load(html: &str, files: Files, storage_key: &str) -> Result<Self, String> {
         let files = Arc::new(files);
         let config = DocumentConfig {
+            ua_stylesheets: vec![
+                blitz_dom::UserAgentStylesheet::default_sheet(),
+                blitz_dom::UserAgentStylesheet::parse(UA_CSS),
+            ],
             base_url: Some(BASE_URL.into()),
             net_provider: Some(Arc::new(FileProvider(files.clone()))),
             ..Default::default()
@@ -471,12 +507,13 @@ impl Page {
         let timers = Rc::new(RefCell::new(vec![]));
         let (fetch_tx, fetch_rx) = mpsc::channel();
         let fetches = Rc::new(Cell::new(0));
+        let open_select = Rc::new(Cell::new(None));
         js.with(|ctx| {
-            bind(&ctx, &doc)?;
+            bind(&ctx, &doc, &open_select)?;
             bind_host(&ctx, &files, &timers, &fetch_tx, &fetches, storage_key)
         })
         .map_err(|e| e.to_string())?;
-        let mut page = Page { doc, errors: vec![], title, timers, fetch_rx, fetches, js, _rt: rt };
+        let mut page = Page { doc, errors: vec![], title, timers, fetch_rx, fetches, open_select, js, _rt: rt };
         page.eval("prelude.js", PRELUDE);
         for (src, inline, module) in classic.into_iter().chain(deferred) {
             let (name, code) = match src {
@@ -548,6 +585,11 @@ impl Page {
                 }
             }
         });
+    }
+
+    /// Selects option `index` of `select`, sending `input` and `change` when it changes.
+    pub fn choose_option(&mut self, select: NodeId, index: usize) {
+        self.call("__chooseOption", (jid(select), index as u32));
     }
 
     /// When the page next needs to run without user input, if ever.
@@ -894,5 +936,98 @@ mod tests {
         assert_eq!(boxed, 60.0);
         wheel(&mut page, 50.0, 300.0, -250.0);
         assert_eq!(page.doc.borrow().viewport_scroll().y, 250.0);
+    }
+
+    fn js(page: &Page, expr: &str) -> String {
+        page.js.with(|ctx| ctx.eval::<rquickjs::Coerced<String>, _>(expr).map(|s| s.0).unwrap_or_else(|e| format!("error: {e}")))
+    }
+
+    fn type_text(page: &mut Page, s: &str) {
+        for c in s.chars() {
+            key(page, keyboard_types::Key::Character(c.to_string()), Some(&c.to_string()));
+        }
+    }
+
+    fn login() -> Page {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/login");
+        let html = fs::read_to_string(dir.join("index.html")).unwrap();
+        let mut page = Page::load(&html, Files::Dir(dir), "test").unwrap();
+        page.set_viewport(900, 900, 1.0);
+        page.resolve();
+        page
+    }
+
+    #[test]
+    fn login_form_tab_enter_submit_and_validation() {
+        let mut page = login();
+        click(&mut page, "#submit");
+        assert_eq!(text(&page, "#errors"), "email is required");
+        assert_eq!(js(&page, "document.activeElement.id"), "email");
+
+        type_text(&mut page, "ada@example.com");
+        key(&mut page, keyboard_types::Key::Named(keyboard_types::NamedKey::Tab), None);
+        assert_eq!(js(&page, "document.activeElement.id"), "password");
+        type_text(&mut page, "short");
+        key(&mut page, keyboard_types::Key::Named(keyboard_types::NamedKey::Enter), None);
+        assert_eq!(text(&page, "#errors"), "Password must be at least 8 characters");
+
+        type_text(&mut page, "-enough");
+        key(&mut page, keyboard_types::Key::Named(keyboard_types::NamedKey::Enter), None);
+        assert_eq!(text(&page, "#errors"), "");
+        let result = js(&page, "JSON.stringify(JSON.parse(document.getElementById('result').textContent))");
+        assert_eq!(result, r#"{"email":"ada@example.com","password":"short-enough","role":"student","plan":"free","bio":"","years":"2"}"#);
+        assert!(page.errors.is_empty(), "{:?}", page.errors);
+    }
+
+    #[test]
+    fn login_form_select_label_radio_textarea_range_reset() {
+        let mut page = login();
+        click(&mut page, "#role");
+        let role = page.doc.borrow().get_element_by_id("role").unwrap();
+        assert_eq!(page.open_select.get(), Some(role));
+        page.open_select.set(None);
+        page.choose_option(role, 2);
+        assert_eq!(js(&page, "document.getElementById('role').value"), "admin");
+        key(&mut page, keyboard_types::Key::Named(keyboard_types::NamedKey::ArrowUp), None);
+        assert_eq!(js(&page, "document.getElementById('role').value"), "teacher");
+
+        click(&mut page, "label.row span");
+        assert_eq!(js(&page, "document.getElementById('remember').checked"), "true");
+        page.resolve();
+        assert_eq!(js(&page, "getComputedStyle(document.querySelector('label.row span')).color"), "rgb(0, 128, 0)");
+
+        click(&mut page, "#pro");
+        assert_eq!(js(&page, "new FormData(document.forms ? document.forms[0] : document.getElementById('login')).get('plan')"), "pro");
+
+        click(&mut page, "#bio");
+        type_text(&mut page, "line1");
+        key(&mut page, keyboard_types::Key::Named(keyboard_types::NamedKey::Enter), None);
+        type_text(&mut page, "line2");
+        assert_eq!(js(&page, "document.getElementById('bio').value"), "line1\nline2");
+        assert_eq!(text(&page, "#result"), "Not submitted yet.");
+
+        page.resolve();
+        let (x, y, w) = {
+            let d = page.doc.borrow();
+            let r = d.get_client_bounding_rect(d.get_element_by_id("years").unwrap()).unwrap();
+            (r.x as f32, (r.y + r.height / 2.0) as f32, r.width as f32)
+        };
+        click_at(&mut page, x + w * 0.75, y);
+        assert_eq!(js(&page, "document.getElementById('years').value"), "15");
+
+        click(&mut page, "button[type=reset]");
+        assert_eq!(js(&page, "[document.getElementById('remember').checked, document.querySelector('[value=free]').checked, document.getElementById('role').value, document.getElementById('bio').value].join()"), "false,true,student,");
+        assert!(page.errors.is_empty(), "{:?}", page.errors);
+    }
+
+    #[test]
+    fn ime_composition_commits_into_the_focused_input() {
+        let mut page = login();
+        click(&mut page, "#email");
+        type_text(&mut page, "a");
+        page.handle(UiEvent::Ime(blitz_traits::events::BlitzImeEvent::Preedit("ni".into(), Some((2, 2)))));
+        page.handle(UiEvent::Ime(blitz_traits::events::BlitzImeEvent::Commit("你".into())));
+        type_text(&mut page, "b");
+        assert_eq!(js(&page, "document.getElementById('email').value"), "a你b");
     }
 }

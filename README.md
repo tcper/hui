@@ -62,6 +62,7 @@ hui run
 Or try the examples in this repository:
 
 ```sh
+hui run examples/login               # a form: select, radios, textarea, range, submit
 hui run examples/todo                # a todo app in plain JS
 hui run examples/frameworks/react    # the same idea in React 18
 hui run examples/frameworks/vue      # ... in Vue 3
@@ -161,9 +162,12 @@ main.js ──▶ QuickJS ◀──── capture / target / bubble ── Blitz
 - **DOM:** finding (`querySelector`, `closest`), tree changes (`createElement`, `append`, `insertBefore`, `remove`, `cloneNode`), content (`textContent`, `innerHTML`), attributes (`classList`, `dataset`, `style`), forms (`value`, `checked`, `focus`), and layout (`getBoundingClientRect`).
 - **Events:** capture, target and bubble phases, `preventDefault`, `stopPropagation`, `once`, inline `on*` handlers and `on*` properties, and mouse, click, keyboard, `input`, `change`, focus and blur events.
 - **Web APIs:** timers, `requestAnimationFrame`, promises, `<script type="module">`, `<link rel="stylesheet">`, `fetch` (app files and http), `localStorage`, `location.hash` and `history`.
+- **Forms:** text, password, select (with a popup list), radio, checkbox, textarea and range inputs, labels, Tab focus, `submit` and `reset` with `required` checks, `FormData`, and IME text input.
 - **Frameworks:** Preact, Vue 3 and React 18 browser builds, tested by typing and clicking through each example.
 
-The full list is in the [API docs](https://tcper.github.io/hui/api/hui/). What comes next is in the [roadmap](ROADMAP.md): forms (`<select>`, `<textarea>`, form submit), transforms, and transitions.
+<img src="https://raw.githubusercontent.com/tcper/hui/main/docs/login.png" alt="The login example: email, masked password, role select, plan radios, a checked remember-me box with green label, a two-line bio and an experience slider" width="450">
+
+The full list is in the [API docs](https://tcper.github.io/hui/api/hui/). What comes next is in the [roadmap](ROADMAP.md): transitions, transforms, and `hui dev` with hot reload.
 
 ## Project layout
 
@@ -177,6 +181,7 @@ src/
 ├── render.rs       Draws Blitz's boxes and text with GPUI
 └── template/       The project that `hui create` writes
 examples/
+├── login/          A form with every common control, also used as a test
 ├── todo/           A todo app, also used as a test
 ├── frameworks/     The same todo app in Preact, Vue and React, also used as a test
 └── showcase/       A CSS layout showcase
@@ -204,6 +209,11 @@ hui is an early experiment. Until 1.0, minor versions may break the API.
 Issues and pull requests are welcome.
 
 ## Changelog
+
+### Unreleased
+
+- Forms: `submit` and `reset` events with `required` checks, `FormData`, `<select>` with a popup list, radio groups, labels, range inputs, masked passwords, textarea values, and IME text input.
+- Clicks follow the browser's activation order, so `preventDefault()` on a checkbox, submit button or label works.
 
 ### 0.2.0
 

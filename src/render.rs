@@ -90,6 +90,24 @@ pub struct Caches {
     fonts: HashMap<(u64, u32), SharedString>,
 }
 
+/// The options of a `<select>`: (index, label, selected), in document order.
+pub fn select_options(doc: &BaseDocument, select: NodeId) -> Vec<(usize, String, bool)> {
+    let mut out = vec![];
+    let mut stack = vec![select];
+    while let Some(id) = stack.pop() {
+        let Some(node) = doc.get_node(id) else { continue };
+        if let Some(e) = node.element_data()
+            && &*e.name.local == "option"
+        {
+            let selected = e.attr(blitz_dom::LocalName::from("selected")).is_some();
+            out.push((out.len(), node.text_content().trim().to_string(), selected));
+            continue;
+        }
+        stack.extend(node.children.iter().rev());
+    }
+    out
+}
+
 pub struct Painter<'a> {
     pub doc: &'a BaseDocument,
     pub caches: &'a mut Caches,
@@ -390,7 +408,15 @@ impl Painter<'_> {
             );
         }
 
-        if element.and_then(|e| e.checkbox_input_checked()) == Some(true) {
+        let tag = element.map(|e| e.name.local.to_string()).unwrap_or_default();
+        let input_type = element
+            .and_then(|e| e.attr(blitz_dom::LocalName::from("type")))
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let font_size = styles.map_or(16.0, |st| st.get_font().font_size.computed_size().px());
+        let accent = rgb(0x3355ff);
+
+        if input_type == "radio" && element.and_then(|e| e.checkbox_input_checked()) == Some(false) {
             let side = l.size.width.min(l.size.height);
             out.push(
                 div()
@@ -398,13 +424,99 @@ impl Painter<'_> {
                     .left(px(x))
                     .top(px(y))
                     .size(px(side))
-                    .rounded(px(side / 5.0))
-                    .bg(rgb(0x3355ff))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(rgb(0x8a909c))
+                    .bg(white())
+                    .into_any_element(),
+            );
+        }
+
+        if element.and_then(|e| e.checkbox_input_checked()) == Some(true) {
+            let side = l.size.width.min(l.size.height);
+            let mark = div().absolute().left(px(x)).top(px(y)).size(px(side));
+            out.push(if input_type == "radio" {
+                let dot = side * 0.45;
+                mark.rounded_full()
+                    .border_1()
+                    .border_color(accent)
+                    .bg(white())
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(div().size(px(dot)).rounded_full().bg(accent))
+                    .into_any_element()
+            } else {
+                mark.rounded(px(side / 5.0))
+                    .bg(accent)
                     .text_color(white())
                     .text_size(px(side * 0.8))
                     .line_height(px(side))
                     .text_center()
                     .child("✓")
+                    .into_any_element()
+            });
+        }
+
+        if tag == "select" {
+            let options = select_options(doc, node.id);
+            let chosen = options.iter().find(|o| o.2).or(options.first());
+            if let Some((_, text, _)) = chosen {
+                out.push(
+                    div()
+                        .absolute()
+                        .left(px(cx))
+                        .top(px(cy))
+                        .w(px(cw))
+                        .h(px(ch))
+                        .flex()
+                        .items_center()
+                        .text_size(px(font_size))
+                        .text_color(color)
+                        .whitespace_nowrap()
+                        .overflow_hidden()
+                        .child(text.clone())
+                        .into_any_element(),
+                );
+            }
+            out.push(
+                div()
+                    .absolute()
+                    .left(px(x + l.size.width - l.border.right - 20.0))
+                    .top(px(y))
+                    .w(px(14.0))
+                    .h(px(l.size.height))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(font_size))
+                    .text_color(color.opacity(0.7))
+                    .child("▾")
+                    .into_any_element(),
+            );
+        }
+
+        if tag == "input" && input_type == "range" {
+            let attr = |n: &str| element.and_then(|e| e.attr(blitz_dom::LocalName::from(n))).and_then(|v| v.parse::<f32>().ok());
+            let (min, max) = (attr("min").unwrap_or(0.0), attr("max").unwrap_or(100.0));
+            let value = attr("value").unwrap_or((min + max) / 2.0);
+            let t = if max > min { ((value - min) / (max - min)).clamp(0.0, 1.0) } else { 0.0 };
+            let (track_y, thumb) = (y + l.size.height / 2.0, 14.0);
+            let rail = |from: f32, to: f32, fill: Hsla| {
+                div().absolute().left(px(from)).top(px(track_y - 2.0)).w(px((to - from).max(0.0))).h(px(4.0)).rounded_full().bg(fill).into_any_element()
+            };
+            out.push(rail(x, x + l.size.width, rgb(0xd1d5db).into()));
+            out.push(rail(x, x + t * l.size.width, accent.into()));
+            out.push(
+                div()
+                    .absolute()
+                    .left(px(x + t * (l.size.width - thumb)))
+                    .top(px(track_y - thumb / 2.0))
+                    .size(px(thumb))
+                    .rounded_full()
+                    .bg(accent)
+                    .border_2()
+                    .border_color(white())
                     .into_any_element(),
             );
         }
@@ -501,6 +613,7 @@ impl Painter<'_> {
                 .or_else(|| e.text_input_data().and_then(|t| Some((t.editor.try_layout()?, t.editor.raw_text()))))
         });
         let Some((layout, text)) = text else { return };
+        let masked = tag == "input" && input_type == "password";
         for line in layout.lines() {
             let mut clusters: Option<(std::ops::Range<usize>, Vec<parley::Cluster<'_, _>>, usize)> = None;
             for item in line.items() {
@@ -511,10 +624,35 @@ impl Painter<'_> {
                 }
                 let (_, list, pos) = clusters.as_mut().unwrap();
                 let (mut lo, mut hi) = (usize::MAX, 0);
+                let mut advances = vec![];
                 while let Some(c) = list.get(*pos).filter(|c| c.style_index() == gr.style_index()) {
                     lo = lo.min(c.text_range().start);
                     hi = hi.max(c.text_range().end);
+                    advances.push(c.advance());
                     *pos += 1;
+                }
+                if masked {
+                    let mut at = cx + gr.offset() * k;
+                    for advance in advances {
+                        let w = advance * k;
+                        out.push(
+                            div()
+                                .absolute()
+                                .left(px(at))
+                                .top(px(cy + (gr.baseline() - run.font_metrics().ascent) * k))
+                                .w(px(w.max(1.0)))
+                                .h(px((run.font_metrics().ascent + run.font_metrics().descent) * k))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_size(px(run.font_size() * k))
+                                .text_color(color)
+                                .child("•")
+                                .into_any_element(),
+                        );
+                        at += w;
+                    }
+                    continue;
                 }
                 let Some(s) = text.get(lo..hi) else { continue };
                 let m = run.font_metrics();

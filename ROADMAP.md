@@ -149,7 +149,34 @@ The original plan for this phase:
 
 Exit: the React, Vue, Svelte and Preact TodoMVCs run.
 
-## Phase 4: forms and input
+## Phase 4: forms and input — done
+
+Result: `examples/login` (email, password, select, radios, a checkbox inside its label,
+textarea, range, submit with validation, reset) works, and `cargo test` drives it: typing,
+Tab, Enter to submit, the select popup and arrow keys, label clicks, `:checked` styling,
+multi-line textarea, dragging the range, reset, and IME composition.
+
+How it was built:
+
+- Clicks follow the browser's activation order: checkboxes and radios flip first, then
+  listeners run, then the default action (submit, reset, label, select) unless prevented.
+- A `submit` event, with constraint checks for `required`, is sent on submit-button clicks
+  and on Enter in a text field (which clicks the form's default button). Blitz sends none.
+  hui does not navigate after a submit that is not prevented.
+- `FormData`, `form.elements`, `requestSubmit`, `reset`, `select.options`,
+  `selectedIndex`, `new Option`, `defaultValue`, `defaultChecked` and `label.control`.
+- `<select>` draws its selected option and opens a GPUI popup list. Range inputs, radios
+  and checkboxes are drawn by hui. Password fields are masked.
+- IME composition goes through GPUI's input handler into Blitz's preedit and commit events.
+
+Workaround: Blitz's default action for clicks on a `<label>` recurses forever when the
+label holds a control Blitz does not handle (such as a range input), so hui does label
+activation itself and skips Blitz's.
+
+Not checked: IME with a real input method (the GPUI glue is built, Blitz's side is tested),
+`<select multiple>` lists, and the date, color and file inputs.
+
+The original plan for this phase:
 
 - `<input>` (text, checkbox, radio, range), `<textarea>`, `<select>`, `<button>`, forms and
   `submit`. `value` and `checked`. `input` and `change` events. Tab order and IME.
