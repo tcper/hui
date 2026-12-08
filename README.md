@@ -9,7 +9,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Rust](https://img.shields.io/badge/rust-2024-orange.svg)
 ![Platform](https://img.shields.io/badge/platform-macOS-lightgrey.svg)
-![Binary size](https://img.shields.io/badge/binary-~9%20MB-brightgreen.svg)
+![Binary size](https://img.shields.io/badge/binary-~10%20MB-brightgreen.svg)
 ![Status](https://img.shields.io/badge/status-experimental-yellow.svg)
 
 **[Website](https://tcper.github.io/hui)** · **[API docs](https://tcper.github.io/hui/api/hui/)** · **[Roadmap](ROADMAP.md)** · **[crates.io](https://crates.io/crates/hui-rs)**
@@ -24,9 +24,9 @@ hui (**H**TML **UI**) turns an `index.html`, its CSS and its JavaScript into a n
 
 - **Real CSS.** The page is styled and laid out by [Blitz](https://github.com/DioxusLabs/blitz): the cascade comes from Stylo (Firefox's style engine), and block, inline, flex and grid layout come from Taffy and parley.
 - **Native drawing.** [GPUI](https://www.gpui.rs), the GPU-accelerated UI toolkit behind the [Zed](https://zed.dev) editor, draws the result.
-- **A real DOM.** Scripts run in an embedded [QuickJS](https://bellard.org/quickjs/) engine with `createElement`, `querySelector`, `classList`, event capture and bubbling, and typing into `<input>`.
+- **A real DOM and web APIs.** Scripts run in an embedded [QuickJS](https://bellard.org/quickjs/) engine with the DOM, events, timers, promises, ES modules, `fetch` and `localStorage`. The browser builds of **Preact, Vue and React** run unchanged.
 
-There is no WebView, no Chromium and no system browser. The whole runtime is one Rust binary of about **9 MB**.
+There is no WebView, no Chromium and no system browser. The whole runtime is one Rust binary of about **10 MB**.
 
 ## Why
 
@@ -35,7 +35,7 @@ There is no WebView, no Chromium and no system browser. The whole runtime is one
 | Renderer | Bundled Chromium | System WebView | **GPUI (native, GPU)** |
 | CSS engine | Chromium | The WebView's | **Stylo (from Firefox)** |
 | JS engine | V8 | The WebView's | **QuickJS (embedded)** |
-| Hello-world size | ~100 MB+ | ~2–10 MB | **~9 MB** |
+| Hello-world size | ~100 MB+ | ~2–10 MB | **~10 MB** |
 | Looks the same on every OS | Yes | No (three engines) | Yes (one engine) |
 | Runs real websites | Yes | Yes | **No**, it runs apps |
 
@@ -62,8 +62,11 @@ hui run
 Or try the examples in this repository:
 
 ```sh
-hui run examples/todo        # a todo app: input, checkboxes, filters
-hui run examples/showcase    # grid, flex, custom properties, calc()
+hui run examples/todo                # a todo app in plain JS
+hui run examples/frameworks/react    # the same idea in React 18
+hui run examples/frameworks/vue      # ... in Vue 3
+hui run examples/frameworks/preact   # ... in Preact
+hui run examples/showcase            # grid, flex, custom properties, calc()
 ```
 
 ## Hello, hui
@@ -156,9 +159,11 @@ main.js ──▶ QuickJS ◀──── capture / target / bubble ── Blitz
 
 - **CSS:** selectors, the cascade, custom properties, `calc()`, block, inline, flex and grid layout, absolute positioning, `:hover`. Drawn: solid backgrounds, borders, `border-radius`, `opacity`, text color, weight, style and decorations, checkboxes, input placeholders and the caret.
 - **DOM:** finding (`querySelector`, `closest`), tree changes (`createElement`, `append`, `insertBefore`, `remove`, `cloneNode`), content (`textContent`, `innerHTML`), attributes (`classList`, `dataset`, `style`), forms (`value`, `checked`, `focus`), and layout (`getBoundingClientRect`).
-- **Events:** capture, target and bubble phases, `preventDefault`, `stopPropagation`, `once`, inline `on*` handlers, and mouse, click, keyboard, `input`, `change`, focus and blur events.
+- **Events:** capture, target and bubble phases, `preventDefault`, `stopPropagation`, `once`, inline `on*` handlers and `on*` properties, and mouse, click, keyboard, `input`, `change`, focus and blur events.
+- **Web APIs:** timers, `requestAnimationFrame`, promises, `<script type="module">`, `<link rel="stylesheet">`, `fetch` (app files and http), `localStorage`, `location.hash` and `history`.
+- **Frameworks:** Preact, Vue 3 and React 18 browser builds, tested by typing and clicking through each example.
 
-The full list is in the [API docs](https://tcper.github.io/hui/api/hui/). What comes next is in the [roadmap](ROADMAP.md): timers and promises, `fetch`, ES modules, gradients and shadows, scrolling, and the React, Vue and Svelte TodoMVCs.
+The full list is in the [API docs](https://tcper.github.io/hui/api/hui/). What comes next is in the [roadmap](ROADMAP.md): forms (`<select>`, `<textarea>`, form submit), gradients, shadows, images, scrolling, and transitions.
 
 ## Project layout
 
@@ -166,12 +171,14 @@ The full list is in the [API docs](https://tcper.github.io/hui/api/hui/). What c
 src/
 ├── lib.rs          Public API (App, run, create) and the GPUI window
 ├── main.rs         The `hui` CLI
-├── dom.rs          The Blitz document, the QuickJS DOM bindings, and event dispatch
-├── prelude.js      The JS-side DOM: Node, Element, Event, document
+├── dom.rs          The Blitz document, the QuickJS bindings, events, timers and fetch
+├── files.rs        App files: stylesheets, ES modules and fetch read from here
+├── prelude.js      The JS-side DOM and web APIs: Node, Element, Event, timers, fetch
 ├── render.rs       Draws Blitz's boxes and text with GPUI
 └── template/       The project that `hui create` writes
 examples/
 ├── todo/           A todo app, also used as a test
+├── frameworks/     The same todo app in Preact, Vue and React, also used as a test
 └── showcase/       A CSS layout showcase
 ```
 
@@ -180,7 +187,7 @@ examples/
 ```sh
 cargo test               # loads pages, types and clicks through Blitz, checks the DOM
 cargo run -- run examples/todo
-cargo build --release    # ~9 MB binary in target/release/hui
+cargo build --release    # ~10 MB binary in target/release/hui
 ```
 
 GPUI is built with its `runtime_shaders` feature, so you do not need Xcode's Metal Toolchain.
@@ -199,6 +206,8 @@ Issues and pull requests are welcome.
 - Real CSS: pages are styled and laid out by Blitz (Stylo, Taffy, parley). The Tailwind-style class mapping from 0.1 is removed; use a `<style>` block or any CSS.
 - A real DOM in JavaScript: tree changes, `querySelector`, `classList`, `dataset`, `style`, and events with capture and bubbling.
 - Keyboard input and text editing in `<input>`, checkboxes, `:hover` and focus.
+- An event loop: timers, promises, ES modules, `<link>` stylesheets, `fetch`, `localStorage`, and `location.hash`.
+- Preact, Vue 3 and React 18 run unchanged.
 - GPUI is now `gpui-pre` 0.3, the version gpui-kit uses.
 
 ### 0.1.1

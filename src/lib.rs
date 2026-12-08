@@ -87,8 +87,23 @@
 //! up. Mouse, pointer, click, double-click, keyboard, `input`, `change` (checkboxes and
 //! radios), focus and blur events are sent. Typing into `<input>` and `<textarea>` works.
 //!
-//! Not there yet: `setTimeout`, promises resolving between events, `fetch`, `localStorage`
-//! and ES modules. See the roadmap in the repository.
+//! # Web APIs
+//!
+//! | Area | API |
+//! |---|---|
+//! | Event loop | `setTimeout`, `setInterval`, `requestAnimationFrame`, `queueMicrotask`, `requestIdleCallback`, `MessageChannel`, promises |
+//! | Loading | `<script type="module">` with relative `import`, `defer`, `<link rel="stylesheet">`, `DOMContentLoaded`, `load` |
+//! | Network | `fetch` for app files (`fetch("data.json")`) and `http(s)` URLs, `Response`, `Headers` |
+//! | Storage | `localStorage` (saved under `~/.hui/storage`), `sessionStorage` |
+//! | Navigation | `location.hash` with `hashchange`, `history.pushState`, `popstate`, `URL`, `URLSearchParams` |
+//! | Other | `performance.now`, `TextEncoder`, `TextDecoder`, `atob`, `btoa`, `structuredClone`, `matchMedia`, `navigator` |
+//!
+//! Files are served from the app root as `hui://app/`, so `/assets/x.js` and `./x.js` both
+//! work. Imports must be relative or root paths; bare imports such as `import "react"`
+//! need a bundler, as in a browser. Builds from Vite and similar tools load as they are.
+//!
+//! The browser builds of Preact, Vue 3 and React 18 run unchanged: see `examples/frameworks`
+//! in the repository.
 //!
 //! # Platforms
 //!

@@ -102,6 +102,24 @@
     }
   }
 
+  const EVENT_NAMES = "click dblclick contextmenu mousedown mouseup mousemove mouseover mouseout mouseenter mouseleave pointerdown pointerup pointermove pointerover pointerout pointerenter pointerleave pointercancel touchstart touchmove touchend touchcancel keydown keyup keypress input change submit reset focus blur focusin focusout scroll wheel resize load error select drag dragstart dragend dragenter dragleave dragover drop animationstart animationend transitionend".split(" ");
+  for (const t of EVENT_NAMES) {
+    Object.defineProperty(Node.prototype, "on" + t, {
+      configurable: true,
+      get() { return this.__on?.[t] ?? null; },
+      set(fn) {
+        this.__on ??= {};
+        if (this.__on[t]) this.removeEventListener(t, this.__onWrap[t]);
+        this.__on[t] = typeof fn === "function" ? fn : null;
+        if (this.__on[t]) {
+          this.__onWrap ??= {};
+          this.__onWrap[t] = (e) => this.__on[t]?.call(this, e);
+          this.addEventListener(t, this.__onWrap[t]);
+        }
+      },
+    });
+  }
+
   class Text extends Node {}
   class Comment extends Node {}
 
@@ -227,7 +245,15 @@
       set(v) { this.toggleAttribute(name, !!v); },
     });
   }
-  for (const name of ["href", "src", "type", "name", "placeholder", "title", "alt", "htmlFor", "tabIndex"]) {
+  Object.defineProperty(Element.prototype, "type", {
+    get() {
+      const t = this.getAttribute("type");
+      if (t) return t.toLowerCase();
+      return this.localName === "input" ? "text" : this.localName === "button" ? "submit" : "";
+    },
+    set(v) { this.setAttribute("type", v); },
+  });
+  for (const name of ["href", "src", "name", "placeholder", "title", "alt", "htmlFor", "tabIndex"]) {
     const attr = name === "htmlFor" ? "for" : name.toLowerCase();
     Object.defineProperty(Element.prototype, name, {
       get() { return this.getAttribute(attr) ?? ""; },
@@ -307,17 +333,29 @@
     return (event.defaultPrevented ? 1 : 0) | (event.__stop ? 2 : 0);
   };
 
+  const isToggle = (el) => el?.localName === "input" && (el.type === "checkbox" || el.type === "radio");
+
   globalThis.__dispatch = (chain, type, bubbles, cancelable, detail) => {
     const event = new Event(type, { bubbles, cancelable });
     Object.assign(event, detail);
     const root = D.root();
     const path = chain[chain.length - 1] === root ? chain : [...chain, root];
+    const target = wrap(path[0]);
+    if (type === "input" && isToggle(target)) return 0;
+    if (type !== "click" || !isToggle(target) || target.disabled) return run(path, event);
+
+    const radio = target.type === "radio";
+    const group = radio && target.name ? document.querySelectorAll(`input[type=radio][name="${target.name}"]`) : [target];
+    const before = group.map((el) => D.checked(el.__id));
+    if (radio) for (const el of group) D.setChecked(el.__id, el === target);
+    else D.setChecked(target.__id, !before[0]);
     const flags = run(path, event);
-    const t = wrap(path[0]);
-    if (type === "input" && t?.localName === "input" && /^(checkbox|radio)$/i.test(t.getAttribute("type") ?? "")) {
+    if (event.defaultPrevented) group.forEach((el, i) => D.setChecked(el.__id, before[i]));
+    else if (radio ? !before[group.indexOf(target)] : true) {
+      run(path, new Event("input", { bubbles: true }));
       run(path, new Event("change", { bubbles: true }));
     }
-    return flags;
+    return flags | 1;
   };
 
   class Document extends Node {

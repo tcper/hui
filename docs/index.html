@@ -106,7 +106,7 @@
 
   <section>
     <div class="grid">
-      <div class="card"><div class="stat">~9 MB</div><h3>One small binary</h3><p>The CSS engine, the renderer, the JS engine and your app. No WebView, no Chromium.</p></div>
+      <div class="card"><div class="stat">~10 MB</div><h3>One small binary</h3><p>The CSS engine, the renderer, the JS engine and your app. No WebView, no Chromium.</p></div>
       <div class="card"><div class="stat">GPU</div><h3>Native rendering</h3><p>Drawn by GPUI with Metal on macOS. It looks the same everywhere, because there is one renderer.</p></div>
       <div class="card"><div class="stat">CSS</div><h3>Real CSS and DOM</h3><p>Selectors, the cascade, flex and grid from Stylo and Taffy. <code>querySelector</code>, <code>classList</code> and event bubbling work as you expect.</p></div>
       <div class="card"><div class="stat">Rust</div><h3>Embed it</h3><p>Use hui as a library and compile your UI into your own binary with <code>include_str!</code>.</p></div>
@@ -186,7 +186,7 @@ document
       <tr><td>Renderer</td><td>Bundled Chromium</td><td>System WebView</td><td class="hi">GPUI (native, GPU)</td></tr>
       <tr><td>JS engine</td><td>V8</td><td>The WebView's</td><td class="hi">QuickJS (embedded)</td></tr>
       <tr><td>CSS engine</td><td>Chromium</td><td>The WebView's</td><td class="hi">Stylo (from Firefox)</td></tr>
-      <tr><td>Hello-world size</td><td>~100 MB+</td><td>~2–10 MB</td><td class="hi">~9 MB</td></tr>
+      <tr><td>Hello-world size</td><td>~100 MB+</td><td>~2–10 MB</td><td class="hi">~10 MB</td></tr>
       <tr><td>Same look on every OS</td><td>Yes</td><td>No</td><td class="hi">Yes</td></tr>
       <tr><td>Runs real websites</td><td>Yes</td><td>Yes</td><td class="hi">No, by design</td></tr>
     </table></div>
@@ -194,7 +194,7 @@ document
 
   <section>
     <h2>Status</h2>
-    <p class="lead">hui is an early experiment, tested on macOS. Real CSS layout, a DOM API with event bubbling, and text input work today. Next: timers and promises, <code>fetch</code>, ES modules, gradients and shadows, and scrolling. See the <a href="api/hui/">API docs</a> and the <a href="https://github.com/tcper/hui/blob/main/ROADMAP.md">roadmap</a>.</p>
+    <p class="lead">hui is an early experiment, tested on macOS. Real CSS layout, a DOM with event bubbling, text input, timers, promises, ES modules, <code>fetch</code> and <code>localStorage</code> work today, and Preact, Vue and React run unchanged. Next: more form controls, gradients, shadows, images and scrolling. See the <a href="api/hui/">API docs</a> and the <a href="https://github.com/tcper/hui/blob/main/ROADMAP.md">roadmap</a>.</p>
   </section>
 
   <footer>

@@ -810,4 +810,39 @@ mod tests {
             fs::remove_file(p).ok();
         }
     }
+
+    fn settle(page: &mut Page) {
+        for _ in 0..50 {
+            page.resolve();
+            let Some(at) = page.next_wake() else { return };
+            std::thread::sleep(at.saturating_duration_since(Instant::now()));
+            page.tick();
+        }
+    }
+
+    #[test]
+    fn preact_vue_and_react_todo_examples_render_type_and_toggle() {
+        for fw in ["preact", "vue", "react"] {
+            let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/frameworks").join(fw);
+            let html = fs::read_to_string(dir.join("index.html")).unwrap();
+            let mut page = Page::load(&html, Files::Dir(dir), "test").unwrap();
+            settle(&mut page);
+            assert!(page.errors.is_empty(), "{fw}: {:?}", page.errors);
+            assert_eq!(text(&page, "#left"), "0 left", "{fw}");
+
+            click(&mut page, "#new");
+            type_line(&mut page, "milk");
+            settle(&mut page);
+            type_line(&mut page, "eggs");
+            settle(&mut page);
+            assert_eq!(all_text(&page, "li label"), ["milk", "eggs"], "{fw}");
+            assert_eq!(text(&page, "#left"), "2 left", "{fw}");
+
+            click(&mut page, "li:first-child .toggle");
+            settle(&mut page);
+            assert_eq!(all_text(&page, "li.done label"), ["milk"], "{fw}");
+            assert_eq!(text(&page, "#left"), "1 left", "{fw}");
+            assert!(page.errors.is_empty(), "{fw}: {:?}", page.errors);
+        }
+    }
 }

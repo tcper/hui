@@ -93,7 +93,27 @@ Blitz already does the cascade and layout. This phase draws everything it comput
 
 Exit: the CSS fixture pages match Chrome screenshots.
 
-## Phase 3: event loop and web APIs
+## Phase 3: event loop and web APIs — done
+
+Result: the browser builds of Preact, Vue 3 and React 18 run unchanged. In
+`examples/frameworks`, each renders a todo app, takes typed input, adds items on Enter and
+toggles checkboxes. `cargo test` drives all three through Blitz's input pipeline.
+
+How it was built:
+
+- Timers live in Rust. The window sleeps until the next one is due. Promise jobs run after
+  every script, event, timer and network reply.
+- One file source serves `<link>` stylesheets (a Blitz `NetProvider`), ES modules (a
+  QuickJS loader) and `fetch`, with `hui://app/` as the base URL.
+- Reading layout (`getBoundingClientRect`, `getComputedStyle`) recomputes styles and
+  layout first, as browsers do.
+- Checkboxes flip before `click` listeners run, without calling JS setters, as in
+  browsers. React's change detection depends on this.
+
+Not checked yet: a real Vite build, the official TodoMVC apps and their test suite,
+Svelte, and binary `fetch` bodies (text only for now).
+
+The original plan for this phase:
 
 - Drain QuickJS's promise job queue between tasks. `setTimeout`, `setInterval`,
   `requestAnimationFrame`, `queueMicrotask`.
