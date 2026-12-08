@@ -2,6 +2,9 @@
 name = "hui"
 version = "0.1.0"
 edition = "2024"
+description = "Write desktop apps in HTML + JS, rendered natively by GPUI. No browser engine, ~3 MB binary."
+license = "MIT"
+repository = "https://github.com/tcper/hui"
 
 [dependencies]
 ego-tree = "0.11"
