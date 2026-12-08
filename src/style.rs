@@ -60,7 +60,7 @@ fn class(d: Div, c: &str) -> Div {
         "flex-row" => return d.flex_row(),
         "flex-wrap" => return d.flex_wrap(),
         "flex-1" => return d.flex_1(),
-        "grow" => return d.flex_grow(),
+        "grow" => return d.flex_grow(1.),
         "shrink-0" => return d.flex_shrink_0(),
         "items-start" => return d.items_start(),
         "items-center" => return d.items_center(),

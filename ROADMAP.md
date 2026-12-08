@@ -1,0 +1,102 @@
+# Roadmap: 90% of web apps
+
+## Goal
+
+Run the HTML, CSS and JavaScript that people write for apps, including the production
+builds of React, Vue, Svelte and Preact, and draw them with GPUI.
+
+"Done" is measured, not felt:
+
+- TodoMVC in vanilla JS, React, Vue, Svelte, Preact and Alpine passes its scripted test.
+- About 30 CSS fixture pages match Chrome screenshots within a pixel-diff tolerance.
+
+Out of scope: canvas and WebGL, iframes, workers, `contenteditable`, video and audio,
+shadow DOM, floats, real `<table>` layout, and printing.
+
+## Architecture
+
+| Layer | Crate | Role |
+|---|---|---|
+| HTML, DOM, CSS cascade, layout | `blitz-dom`, `blitz-html` | html5ever + Stylo (Firefox's style engine) + Taffy + parley |
+| Drawing, window, input | GPUI (`gpui-pre` 0.3) | Draws the boxes and text that blitz laid out |
+| JavaScript | QuickJS (`rquickjs`) | DOM bindings over blitz's `DocumentMutator` |
+| Form widgets | `gpui-kit` (`gpui-base`) | Text input, select, checkbox |
+
+GPUI does not run its own layout for page content. Blitz computes every box and every
+line of text, and GPUI draws them at those positions. This keeps CSS behavior close to a
+browser, because the cascade and layout come from browser-grade code.
+
+## Phase 0: spike — done
+
+`examples/spike.rs` renders `examples/spike.html` (grid, flex, custom properties, `calc()`,
+`:nth-child`, absolute positioning, inline text with mixed styles).
+
+Results:
+
+- **Layout matches Chrome.** Card sizes, grid spans, flex rows and the absolutely positioned
+  badge land in the same places. The paragraph wraps on the same words.
+- **Speed.** Parse, cascade and layout of the page take about 60 ms in a release build.
+- **Size.** The release binary is 8.2 MB, compared with 4.6 MB for hui without blitz.
+- **GPUI version.** Stylo does not compile next to `gpui` 0.2.2 (a shared dependency
+  conflicts). It compiles next to `gpui-pre` 0.3.16, which gpui-kit also uses. hui moves to
+  `gpui-pre`.
+
+Gaps found, all in the drawing code:
+
+- `font-style: italic` is not drawn.
+- List markers (`::marker`) are not drawn.
+- Margins on inline elements are not applied to text positions.
+- One border color is used for all four sides.
+- Text is drawn with GPUI's font lookup, not with the exact font that parley measured.
+  The fix is to draw parley's glyph runs with the same font.
+
+## Phase 1: DOM in JavaScript
+
+- Rust classes bound with `#[rquickjs::class]`, backed by blitz's `DocumentMutator`.
+- `createElement`, `createTextNode`, `appendChild`, `insertBefore`, `removeChild`,
+  `replaceChild`, `cloneNode`, `textContent`, `innerHTML`.
+- `classList`, `dataset`, `el.style`, `querySelector`, `querySelectorAll`, tree navigation.
+- Events with capture and bubbling, `preventDefault`, `stopPropagation`, using blitz hit
+  testing. Mouse, keyboard and focus events. `:hover`, `:active` and `:focus` states.
+
+Exit: vanilla TodoMVC works.
+
+## Phase 2: CSS drawing
+
+Blitz already does the cascade and layout. This phase draws everything it computes:
+
+- Backgrounds (colors, gradients, images), per-side borders, `border-radius`,
+  `box-shadow`, `opacity`, `overflow` clipping, scrolling, `z-index`, and transforms.
+- Text: exact fonts from parley, italics, decorations, `text-shadow`, list markers.
+- Images: `<img>` and inline SVG.
+
+Exit: the CSS fixture pages match Chrome screenshots.
+
+## Phase 3: event loop and web APIs
+
+- Drain QuickJS's promise job queue between tasks. `setTimeout`, `setInterval`,
+  `requestAnimationFrame`, `queueMicrotask`.
+- `fetch` on a background thread, `localStorage` saved to disk, `URL`, `TextEncoder`.
+- ES modules from local files, so Vite build output loads.
+
+Exit: the React, Vue, Svelte and Preact TodoMVCs run.
+
+## Phase 4: forms and input
+
+- `<input>` (text, checkbox, radio, range), `<textarea>`, `<select>`, `<button>`, forms and
+  `submit`. `value` and `checked`. `input` and `change` events. Tab order and IME.
+
+Exit: every TodoMVC passes its full scripted test, and a login form example works.
+
+## Phase 5: polish
+
+- CSS transitions and animations.
+- `hui dev` with hot reload, a console panel and an element inspector.
+
+## Related work
+
+- [gpui-kit](https://github.com/longbridge/gpui-kit) `gpui-shell` scripts GPUI from
+  QuickJS with a builder API and deliberately has no DOM, HTML or CSS. hui is the
+  complement: real HTML, CSS and DOM.
+- [Blitz](https://github.com/DioxusLabs/blitz) provides the engine. Its own painter,
+  `blitz-paint`, is the reference for how to draw each computed style.

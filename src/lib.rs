@@ -217,13 +217,14 @@ fn open(html: &str, files: Files) {
         eprintln!("{e}");
     }
     let title = page.dom.borrow().title.clone().unwrap_or_else(|| "hui".into());
-    Application::new().run(move |cx: &mut gpui::App| {
+    gpui_platform::application().run(move |cx: &mut gpui::App| {
         let options = WindowOptions {
             titlebar: Some(TitlebarOptions { title: Some(title.into()), ..Default::default() }),
             ..Default::default()
         };
-        cx.open_window(options, |_, cx| cx.new(|_| View { page })).unwrap();
-        cx.on_window_closed(|cx| cx.quit()).detach();
+        let window = cx.open_window(options, |_, cx| cx.new(|_| View { page }));
+        window.detach_and_log_err(cx);
+        cx.on_window_closed(|cx, _| cx.quit()).detach();
         cx.activate(true);
     });
 }
