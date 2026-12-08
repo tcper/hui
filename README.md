@@ -44,7 +44,7 @@ Install the CLI (needs a [Rust toolchain](https://rustup.rs)):
 cargo install hui-rs
 ```
 
-The crate is called `hui-rs` because `hui` was taken on crates.io. The command it installs is `hui`.
+hui is published on crates.io as [`hui-rs`](https://crates.io/crates/hui-rs), because `hui` was taken. The command it installs is `hui`.
 
 Create and run a project:
 
@@ -106,9 +106,8 @@ document.getElementById("inc").addEventListener("click", () => {
 
 Add hui to your own Rust app and ship **one binary with the UI built in**:
 
-```toml
-[dependencies]
-hui-rs = "0.1"   # imported as `hui`
+```sh
+cargo add hui-rs   # imported as `hui`
 ```
 
 ```rust
@@ -211,8 +210,17 @@ GPUI is built with its `runtime_shaders` feature, so you do not need Xcode's Met
 
 ## Status
 
-hui is an early experiment. The API will change, and the HTML/CSS/DOM coverage is small on purpose.
+The latest release is **v0.1.0**, on [crates.io](https://crates.io/crates/hui-rs) and as a [GitHub tag](https://github.com/tcper/hui/releases/tag/v0.1.0).
+
+hui is an early experiment. Until 1.0, minor versions may break the API, and the HTML/CSS/DOM coverage is small on purpose.
 Issues and pull requests are welcome.
+
+## Changelog
+
+### 0.1.0
+
+- First release: the `hui create` and `hui run` commands, and the `hui` library (`App`, `run`, `create`).
+- HTML to GPUI rendering, a QuickJS DOM API with click events, and Tailwind-style classes.
 
 ## License
 
