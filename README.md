@@ -198,14 +198,14 @@ GPUI is built with its `runtime_shaders` feature, so you do not need Xcode's Met
 
 ## Status
 
-The latest release is **v0.1.1**, on [crates.io](https://crates.io/crates/hui-rs) and as a [GitHub tag](https://github.com/tcper/hui/releases/tag/v0.1.1). `main` has the 0.2 work described here, which is not released yet.
+The latest release is **v0.2.0**, on [crates.io](https://crates.io/crates/hui-rs) and as a [GitHub tag](https://github.com/tcper/hui/releases/tag/v0.2.0).
 
 hui is an early experiment. Until 1.0, minor versions may break the API.
 Issues and pull requests are welcome.
 
 ## Changelog
 
-### 0.2.0 (unreleased)
+### 0.2.0
 
 - Real CSS: pages are styled and laid out by Blitz (Stylo, Taffy, parley). The Tailwind-style class mapping from 0.1 is removed; use a `<style>` block or any CSS.
 - A real DOM in JavaScript: tree changes, `querySelector`, `classList`, `dataset`, `style`, and events with capture and bubbling.
