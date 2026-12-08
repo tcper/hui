@@ -12,6 +12,8 @@
 ![Binary size](https://img.shields.io/badge/binary-~3%20MB-brightgreen.svg)
 ![Status](https://img.shields.io/badge/status-experimental-yellow.svg)
 
+**[Website](https://tcper.github.io/hui)** · **[API docs](https://tcper.github.io/hui/api/hui/)** · **[crates.io](https://crates.io/crates/hui-rs)**
+
 <img src="https://raw.githubusercontent.com/tcper/hui/main/docs/screenshot.png" alt="The hui starter app: a counter window drawn by GPUI from index.html" width="720">
 
 </div>
@@ -200,7 +202,8 @@ src/
 
 ## Documentation
 
-The full guide and API reference are on **[docs.rs/hui-rs](https://docs.rs/hui-rs)**: supported tags, the JavaScript API, every class, and the page lifecycle.
+The website is **[tcper.github.io/hui](https://tcper.github.io/hui)**.
+The full guide and API reference are at [tcper.github.io/hui/api/hui](https://tcper.github.io/hui/api/hui/) and on [docs.rs/hui-rs](https://docs.rs/hui-rs): supported tags, the JavaScript API, every class, and the page lifecycle.
 
 ## Development
 
