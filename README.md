@@ -198,6 +198,10 @@ src/
 └── template/       The project that `hui create` writes
 ```
 
+## Documentation
+
+The full guide and API reference are on **[docs.rs/hui-rs](https://docs.rs/hui-rs)**: supported tags, the JavaScript API, every class, and the page lifecycle.
+
 ## Development
 
 ```sh
@@ -210,12 +214,17 @@ GPUI is built with its `runtime_shaders` feature, so you do not need Xcode's Met
 
 ## Status
 
-The latest release is **v0.1.0**, on [crates.io](https://crates.io/crates/hui-rs) and as a [GitHub tag](https://github.com/tcper/hui/releases/tag/v0.1.0).
+The latest release is **v0.1.1**, on [crates.io](https://crates.io/crates/hui-rs) and as a [GitHub tag](https://github.com/tcper/hui/releases/tag/v0.1.1).
 
 hui is an early experiment. Until 1.0, minor versions may break the API, and the HTML/CSS/DOM coverage is small on purpose.
 Issues and pull requests are welcome.
 
 ## Changelog
+
+### 0.1.1
+
+- API docs on docs.rs: a full guide to the supported HTML, JavaScript and classes.
+- Closing the window now quits the app.
 
 ### 0.1.0
 
