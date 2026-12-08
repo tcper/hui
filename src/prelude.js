@@ -8,7 +8,7 @@
     let w = wrappers.get(id);
     if (!w) {
       const t = D.type(id);
-      w = t === 1 ? new Element(id) : t === 3 ? new Text(id) : t === 9 ? document : new Node(id);
+      w = t === 1 ? new Element(id) : t === 3 ? new Text(id) : t === 9 ? document : new Comment(id);
       wrappers.set(id, w);
     }
     return w;
@@ -19,6 +19,9 @@
   class Node {
     constructor(id) { this.__id = id; }
     get nodeType() { return D.type(this.__id); }
+    get ownerDocument() { return document; }
+    get namespaceURI() { return this.nodeType === 1 ? "http://www.w3.org/1999/xhtml" : null; }
+    isSameNode(other) { return other === this; }
     get nodeName() { return this.nodeType === 1 ? this.tagName : this.nodeType === 3 ? "#text" : "#comment"; }
     get parentNode() { return wrap(D.parent(this.__id)); }
     get parentElement() { const p = this.parentNode; return p && p.nodeType === 1 ? p : null; }
@@ -100,6 +103,7 @@
   }
 
   class Text extends Node {}
+  class Comment extends Node {}
 
   class ClassList {
     constructor(el) { this.el = el; }
@@ -331,6 +335,7 @@
     createElement(tag) { return wrap(D.create(String(tag))); }
     createTextNode(s) { return wrap(D.createText(String(s))); }
     createComment(s) { return wrap(D.createComment(String(s))); }
+    createElementNS(_ns, tag) { return wrap(D.create(String(tag))); }
     createDocumentFragment() { return new DocumentFragment(); }
     createEvent() { return new Event(""); }
   }
@@ -345,6 +350,281 @@
   Object.assign(globalThis, { Node, Element, HTMLElement: Element, Text, Event, CustomEvent, DocumentFragment, Document });
   globalThis.addEventListener = (...a) => document.addEventListener(...a);
   globalThis.removeEventListener = (...a) => document.removeEventListener(...a);
+  const H = __host;
+  const timers = new Map();
+  let timerId = 0;
+  const addTimer = (fn, ms, args, repeat) => {
+    const id = ++timerId;
+    timers.set(id, { fn, args, repeat });
+    H.setTimer(id, Number(ms) || 0, repeat);
+    return id;
+  };
+  const clearTimer = (id) => { if (timers.delete(id)) H.clearTimer(id); };
+  globalThis.__fireTimer = (id) => {
+    const t = timers.get(id);
+    if (!t) return;
+    if (!t.repeat) timers.delete(id);
+    typeof t.fn === "function" ? t.fn(...t.args) : (0, eval)(String(t.fn));
+  };
+  globalThis.setTimeout = (fn, ms, ...args) => addTimer(fn, ms, args, false);
+  globalThis.setInterval = (fn, ms, ...args) => addTimer(fn, ms, args, true);
+  globalThis.clearTimeout = clearTimer;
+  globalThis.clearInterval = clearTimer;
+  globalThis.requestAnimationFrame = (fn) => addTimer(() => fn(H.now()), 16, [], false);
+  globalThis.cancelAnimationFrame = clearTimer;
+  globalThis.requestIdleCallback = (fn) => addTimer(() => fn({ didTimeout: false, timeRemaining: () => 10 }), 1, [], false);
+  globalThis.cancelIdleCallback = clearTimer;
+  globalThis.queueMicrotask = (fn) => { Promise.resolve().then(fn); };
+  globalThis.performance = { now: () => H.now(), mark() {}, measure() {}, timeOrigin: Date.now() - H.now() };
+  globalThis.setImmediate = (fn, ...args) => addTimer(fn, 0, args, false);
+  globalThis.clearImmediate = clearTimer;
+  globalThis.MessageChannel = class MessageChannel {
+    constructor() {
+      const make = () => ({ onmessage: null, postMessage(data) { setTimeout(() => this.__peer.onmessage?.({ data }), 0); }, start() {}, close() {}, addEventListener(t, fn) { if (t === "message") this.__peer.onmessage = fn; } });
+      this.port1 = make();
+      this.port2 = make();
+      this.port1.__peer = this.port2;
+      this.port2.__peer = this.port1;
+    }
+  };
+
+  class Storage {
+    constructor(load, save) {
+      this.__data = new Map(Object.entries(load()));
+      this.__save = save;
+    }
+    get length() { return this.__data.size; }
+    key(i) { return [...this.__data.keys()][i] ?? null; }
+    getItem(k) { return this.__data.has(String(k)) ? this.__data.get(String(k)) : null; }
+    setItem(k, v) { this.__data.set(String(k), String(v)); this.__save(this.__data); }
+    removeItem(k) { this.__data.delete(String(k)); this.__save(this.__data); }
+    clear() { this.__data.clear(); this.__save(this.__data); }
+  }
+  globalThis.localStorage = new Storage(
+    () => { try { return JSON.parse(H.storageLoad()); } catch { return {}; } },
+    (m) => H.storageSave(JSON.stringify(Object.fromEntries(m))),
+  );
+  globalThis.sessionStorage = new Storage(() => ({}), () => {});
+  globalThis.Storage = Storage;
+
+  const loc = { path: "/index.html", search: "", hash: "" };
+  const setHash = (h) => {
+    const next = h ? (h.startsWith("#") ? h : "#" + h) : "";
+    if (next === loc.hash) return;
+    const oldURL = location.href;
+    loc.hash = next;
+    const ev = new Event("hashchange");
+    ev.oldURL = oldURL;
+    ev.newURL = location.href;
+    setTimeout(() => { globalThis.onhashchange?.(ev); document.dispatchEvent(ev); }, 0);
+  };
+  globalThis.location = {
+    get href() { return "hui://app" + loc.path + loc.search + loc.hash; },
+    set href(v) { const i = String(v).indexOf("#"); if (i >= 0) setHash(String(v).slice(i)); },
+    get protocol() { return "hui:"; },
+    get host() { return "app"; },
+    get hostname() { return "app"; },
+    get port() { return ""; },
+    get origin() { return "hui://app"; },
+    get pathname() { return loc.path; },
+    get search() { return loc.search; },
+    get hash() { return loc.hash; },
+    set hash(v) { setHash(String(v)); },
+    assign(v) { this.href = v; },
+    replace(v) { this.href = v; },
+    reload() {},
+    toString() { return this.href; },
+  };
+  const parsePath = (url) => {
+    const u = new URL(String(url), location.href);
+    loc.path = u.pathname;
+    loc.search = u.search;
+    loc.hash = u.hash;
+  };
+  const stack = [{ state: null }];
+  let at = 0;
+  globalThis.history = {
+    get length() { return stack.length; },
+    get state() { return stack[at].state; },
+    pushState(state, _t, url) { stack.splice(at + 1); stack.push({ state, url: location.href }); at++; if (url != null) parsePath(url); },
+    replaceState(state, _t, url) { stack[at] = { state, url: location.href }; if (url != null) parsePath(url); },
+    go(n) {
+      const next = at + (n || 0);
+      if (next < 0 || next >= stack.length || next === at) return;
+      at = next;
+      if (stack[at].url) parsePath(stack[at].url);
+      const ev = new Event("popstate");
+      ev.state = stack[at].state;
+      setTimeout(() => { globalThis.onpopstate?.(ev); document.dispatchEvent(ev); }, 0);
+    },
+    back() { this.go(-1); },
+    forward() { this.go(1); },
+  };
+
+  class URLSearchParams {
+    constructor(init = "") {
+      this.__list = [];
+      if (typeof init === "string") {
+        for (const part of init.replace(/^\?/, "").split("&")) {
+          if (!part) continue;
+          const [k, v = ""] = part.split("=");
+          this.__list.push([decodeURIComponent(k.replace(/\+/g, " ")), decodeURIComponent(v.replace(/\+/g, " "))]);
+        }
+      } else if (init) {
+        for (const [k, v] of Array.isArray(init) ? init : Object.entries(init)) this.__list.push([String(k), String(v)]);
+      }
+    }
+    get(k) { return this.__list.find((e) => e[0] === k)?.[1] ?? null; }
+    getAll(k) { return this.__list.filter((e) => e[0] === k).map((e) => e[1]); }
+    has(k) { return this.__list.some((e) => e[0] === k); }
+    set(k, v) { this.delete(k); this.append(k, v); }
+    append(k, v) { this.__list.push([String(k), String(v)]); }
+    delete(k) { this.__list = this.__list.filter((e) => e[0] !== k); }
+    forEach(fn) { this.__list.forEach(([k, v]) => fn(v, k, this)); }
+    entries() { return this.__list[Symbol.iterator](); }
+    keys() { return this.__list.map((e) => e[0])[Symbol.iterator](); }
+    values() { return this.__list.map((e) => e[1])[Symbol.iterator](); }
+    [Symbol.iterator]() { return this.entries(); }
+    toString() { return this.__list.map(([k, v]) => encodeURIComponent(k) + "=" + encodeURIComponent(v)).join("&"); }
+  }
+  class URL {
+    constructor(url, base) {
+      url = String(url);
+      const abs = /^[a-z][a-z0-9+.-]*:/i.test(url);
+      if (!abs) {
+        if (base == null) throw new TypeError("Invalid URL: " + url);
+        const b = new URL(base);
+        if (url.startsWith("//")) url = b.protocol + url;
+        else if (url.startsWith("/")) url = b.origin + url;
+        else if (url.startsWith("?")) url = b.origin + b.pathname + url;
+        else if (url.startsWith("#")) url = b.origin + b.pathname + b.search + url;
+        else url = b.origin + b.pathname.replace(/[^/]*$/, "") + url;
+      }
+      const m = /^([a-z][a-z0-9+.-]*:)(?:\/\/([^/?#]*))?([^?#]*)(\?[^#]*)?(#.*)?$/i.exec(url);
+      if (!m) throw new TypeError("Invalid URL: " + url);
+      this.protocol = m[1].toLowerCase();
+      this.host = m[2] ?? "";
+      const segs = [];
+      for (const s of (m[3] || "/").split("/")) { if (s === "..") segs.pop(); else if (s !== ".") segs.push(s); }
+      this.pathname = segs.join("/") || "/";
+      if (!this.pathname.startsWith("/")) this.pathname = "/" + this.pathname;
+      this.searchParams = new URLSearchParams(m[4] ?? "");
+      this.hash = m[5] ?? "";
+    }
+    get hostname() { return this.host.replace(/:\d+$/, ""); }
+    get port() { return (/:(\d+)$/.exec(this.host) ?? [])[1] ?? ""; }
+    get origin() { return this.protocol + "//" + this.host; }
+    get search() { const s = this.searchParams.toString(); return s ? "?" + s : ""; }
+    set search(v) { this.searchParams = new URLSearchParams(v); }
+    get href() { return this.origin + this.pathname + this.search + this.hash; }
+    toString() { return this.href; }
+    toJSON() { return this.href; }
+  }
+  globalThis.URL = URL;
+  globalThis.URLSearchParams = URLSearchParams;
+
+  class Headers {
+    constructor(init) {
+      this.__m = new Map();
+      if (init instanceof Headers) init.forEach((v, k) => this.set(k, v));
+      else if (init) for (const [k, v] of Array.isArray(init) ? init : Object.entries(init)) this.set(k, v);
+    }
+    get(k) { return this.__m.get(String(k).toLowerCase()) ?? null; }
+    set(k, v) { this.__m.set(String(k).toLowerCase(), String(v)); }
+    append(k, v) { const o = this.get(k); this.set(k, o == null ? v : o + ", " + v); }
+    has(k) { return this.__m.has(String(k).toLowerCase()); }
+    delete(k) { this.__m.delete(String(k).toLowerCase()); }
+    forEach(fn) { this.__m.forEach((v, k) => fn(v, k, this)); }
+    entries() { return this.__m.entries(); }
+    [Symbol.iterator]() { return this.__m.entries(); }
+  }
+  class Response {
+    constructor(body = "", init = {}) {
+      this.__body = body == null ? "" : String(body);
+      this.status = init.status ?? 200;
+      this.statusText = init.statusText ?? "";
+      this.headers = new Headers(init.headers);
+      this.url = init.url ?? "";
+      this.ok = this.status >= 200 && this.status < 300;
+      this.bodyUsed = false;
+    }
+    async text() { this.bodyUsed = true; return this.__body; }
+    async json() { return JSON.parse(await this.text()); }
+    clone() { return new Response(this.__body, this); }
+  }
+  const pending = new Map();
+  let fetchId = 0;
+  globalThis.fetch = (input, init = {}) => new Promise((resolve, reject) => {
+    const id = ++fetchId;
+    pending.set(id, { resolve, reject });
+    const url = typeof input === "string" ? input : String(input.url ?? input);
+    const headers = [...new Headers(init.headers)];
+    const body = init.body == null ? undefined : typeof init.body === "string" ? init.body : init.body instanceof URLSearchParams ? init.body.toString() : JSON.stringify(init.body);
+    H.fetch(id, url, String(init.method ?? "GET").toUpperCase(), headers, body);
+  });
+  globalThis.__fetchDone = (id, status, url, headers, body, error) => {
+    const p = pending.get(id);
+    if (!p) return;
+    pending.delete(id);
+    if (error) p.reject(new TypeError("fetch failed: " + error));
+    else p.resolve(new Response(body, { status, url, headers }));
+  };
+  Object.assign(globalThis, { Headers, Response });
+
+  const b64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  globalThis.btoa = (s) => {
+    s = String(s);
+    let out = "";
+    for (let i = 0; i < s.length; i += 3) {
+      const n = (s.charCodeAt(i) << 16) | ((s.charCodeAt(i + 1) || 0) << 8) | (s.charCodeAt(i + 2) || 0);
+      out += b64[(n >> 18) & 63] + b64[(n >> 12) & 63] + (i + 1 < s.length ? b64[(n >> 6) & 63] : "=") + (i + 2 < s.length ? b64[n & 63] : "=");
+    }
+    return out;
+  };
+  globalThis.atob = (s) => {
+    s = String(s).replace(/[^A-Za-z0-9+/]/g, "");
+    let out = "";
+    for (let i = 0; i < s.length; i += 4) {
+      const n = (b64.indexOf(s[i]) << 18) | (b64.indexOf(s[i + 1]) << 12) | ((b64.indexOf(s[i + 2]) & 63) << 6) | (b64.indexOf(s[i + 3]) & 63);
+      out += String.fromCharCode((n >> 16) & 255);
+      if (s[i + 2]) out += String.fromCharCode((n >> 8) & 255);
+      if (s[i + 3]) out += String.fromCharCode(n & 255);
+    }
+    return out;
+  };
+  globalThis.TextEncoder = class TextEncoder {
+    get encoding() { return "utf-8"; }
+    encode(s = "") { return new Uint8Array([...unescape(encodeURIComponent(String(s)))].map((c) => c.charCodeAt(0))); }
+  };
+  globalThis.TextDecoder = class TextDecoder {
+    get encoding() { return "utf-8"; }
+    decode(b) { return b ? decodeURIComponent(escape(String.fromCharCode(...new Uint8Array(b.buffer ?? b)))) : ""; }
+  };
+  globalThis.structuredClone ??= (v) => (v === undefined ? v : JSON.parse(JSON.stringify(v)));
+
+  globalThis.navigator = { userAgent: "hui", language: "en-US", languages: ["en-US"], platform: "", onLine: true, hardwareConcurrency: 4, clipboard: { writeText: async () => {}, readText: async () => "" } };
+  globalThis.matchMedia = (query) => ({ matches: false, media: query, onchange: null, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} });
+  class NoopObserver { constructor(cb) { this.cb = cb; } observe() {} unobserve() {} disconnect() {} takeRecords() { return []; } }
+  Object.assign(globalThis, { MutationObserver: NoopObserver, ResizeObserver: NoopObserver, IntersectionObserver: NoopObserver });
+  Object.defineProperty(globalThis, "innerWidth", { get: () => document.documentElement?.getBoundingClientRect().width ?? 0 });
+  Object.defineProperty(globalThis, "innerHeight", { get: () => document.documentElement?.getBoundingClientRect().height ?? 0 });
+  globalThis.devicePixelRatio = 1;
+  globalThis.scrollTo = () => {};
+  globalThis.alert = (m) => console.log("[alert] " + m);
+  globalThis.confirm = () => true;
+  globalThis.prompt = () => null;
+  globalThis.getSelection = () => ({ rangeCount: 0, removeAllRanges() {}, addRange() {} });
+  class HTMLIFrameElement extends Element {}
+  for (const name of ["HTMLInputElement", "HTMLButtonElement", "HTMLDivElement", "HTMLSpanElement", "HTMLFormElement", "HTMLAnchorElement", "HTMLTextAreaElement", "HTMLSelectElement", "HTMLOptionElement", "HTMLLabelElement", "HTMLImageElement", "HTMLUListElement", "HTMLLIElement", "SVGElement"]) globalThis[name] = Element;
+  Object.assign(globalThis, { HTMLIFrameElement, Comment, Window: Object, EventTarget: Node });
+  document.defaultView = globalThis;
+
+  globalThis.__ready = () => {
+    document.dispatchEvent(new Event("DOMContentLoaded", { bubbles: true }));
+    const load = new Event("load");
+    globalThis.onload?.(load);
+    document.dispatchEvent(load);
+  };
   globalThis.getComputedStyle = (el) => new Proxy({}, {
     get(_, prop) {
       if (prop === "getPropertyValue") return (p) => D.computed(el.__id, p);

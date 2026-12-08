@@ -5,7 +5,12 @@ use blitz_dom::{
 use blitz_html::HtmlDocument;
 use blitz_traits::events::{DomEvent, DomEventData, EventState, UiEvent};
 use blitz_traits::shell::{ColorScheme, Viewport};
-use rquickjs::{CatchResultExt, Context as JsContext, Ctx, Function, Object, Runtime};
+use crate::files::{BASE_URL, FileProvider, Files, ModuleLoader};
+use rquickjs::{
+    CatchResultExt, CaughtError, Context as JsContext, Ctx, Function, Module, Object, Runtime, Value, qjs,
+};
+use std::sync::{Arc, mpsc};
+use std::time::{Duration, Instant};
 use std::{cell::Cell, cell::RefCell, fs, path::PathBuf, ptr, rc::Rc};
 
 const PRELUDE: &str = include_str!("prelude.js");
@@ -26,26 +31,6 @@ fn with_doc<R>(doc: &SharedDoc, f: impl FnOnce(&mut BaseDocument) -> R) -> R {
         // SAFETY: set only for the duration of `JsEvents::handle_event`, from the `&mut`
         // that EventDriver lends to it, on this thread.
         f(unsafe { &mut *p })
-    }
-}
-
-pub enum Files {
-    Dir(PathBuf),
-    Embedded(Vec<(String, String)>),
-}
-
-impl Files {
-    pub fn read(&self, path: &str) -> Result<String, String> {
-        match self {
-            Files::Dir(dir) => {
-                fs::read_to_string(dir.join(path)).map_err(|e| format!("{}: {e}", dir.join(path).display()))
-            }
-            Files::Embedded(files) => files
-                .iter()
-                .find(|(name, _)| name == path)
-                .map(|(_, code)| code.clone())
-                .ok_or_else(|| format!("{path}: not embedded; add it with App::file")),
-        }
     }
 }
 
@@ -204,12 +189,19 @@ fn bind<'js>(ctx: &Ctx<'js>, doc: &SharedDoc) -> rquickjs::Result<()> {
         }
     });
     native!("computed", |d, id: f64, prop: String| {
-        if exists(d, id) { d.resolved_style_value(nid(id), &prop) } else { String::new() }
+        if !exists(d, id) {
+            return String::new();
+        }
+        d.resolve(0.0);
+        d.resolved_style_value(nid(id), &prop)
     });
-    native!("rect", |d, id: f64| d
-        .get_client_bounding_rect(nid(id))
+    native!("rect", |d, id: f64| {
+        d.handle_messages();
+        d.resolve(0.0);
+        d.get_client_bounding_rect(nid(id))
         .map(|r| vec![r.x as f64, r.y as f64, r.width as f64, r.height as f64])
-        .unwrap_or_else(|| vec![0.0; 4]));
+        .unwrap_or_else(|| vec![0.0; 4])
+    });
     native!("value", |d, id: f64| {
         let el = d.get_node(nid(id)).and_then(|n| n.element_data());
         el.and_then(|e| e.text_input_data().map(|t| t.editor.raw_text().to_string()))
@@ -324,56 +316,272 @@ impl EventHandler for JsEvents<'_> {
     }
 }
 
+struct Timer {
+    id: u32,
+    due: Instant,
+    every: Option<Duration>,
+}
+
+struct FetchDone {
+    id: u32,
+    status: u16,
+    url: String,
+    headers: Vec<(String, String)>,
+    body: String,
+    error: Option<String>,
+}
+
+fn http_fetch(url: &str, method: &str, headers: &[(String, String)], body: Option<String>) -> Result<FetchDone, String> {
+    let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).build().into();
+    let mut req = ureq::http::Request::builder().method(method).uri(url);
+    for (k, v) in headers {
+        req = req.header(k, v);
+    }
+    let req = req.body(body.unwrap_or_default()).map_err(|e| e.to_string())?;
+    let mut res = agent.run(req).map_err(|e| e.to_string())?;
+    let headers = res
+        .headers()
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_str().unwrap_or("").to_string()))
+        .collect();
+    let status = res.status().as_u16();
+    let body = res.body_mut().read_to_string().map_err(|e| e.to_string())?;
+    Ok(FetchDone { id: 0, status, url: url.to_string(), headers, body, error: None })
+}
+
+fn storage_path(key: &str) -> Option<PathBuf> {
+    let safe: String = key.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect();
+    Some(std::env::home_dir()?.join(".hui").join("storage").join(format!("{safe}.json")))
+}
+
+fn describe(e: CaughtError) -> String {
+    match e {
+        CaughtError::Exception(ex) => match ex.stack() {
+            Some(stack) if !stack.is_empty() => format!("{}\n{stack}", ex.message().unwrap_or_default()),
+            _ => ex.message().unwrap_or_default(),
+        },
+        other => other.to_string(),
+    }
+}
+
 pub struct Page {
     pub doc: SharedDoc,
     pub errors: Vec<String>,
     pub title: Option<String>,
+    timers: Rc<RefCell<Vec<Timer>>>,
+    fetch_rx: mpsc::Receiver<FetchDone>,
+    fetches: Rc<Cell<usize>>,
     js: JsContext,
     _rt: Runtime,
 }
 
+fn bind_host<'js>(
+    ctx: &Ctx<'js>,
+    files: &Arc<Files>,
+    timers: &Rc<RefCell<Vec<Timer>>>,
+    fetch_tx: &mpsc::Sender<FetchDone>,
+    fetches: &Rc<Cell<usize>>,
+    storage_key: &str,
+) -> rquickjs::Result<()> {
+    let o = Object::new(ctx.clone())?;
+    let start = Instant::now();
+    o.set("now", Function::new(ctx.clone(), move || start.elapsed().as_secs_f64() * 1000.0)?)?;
+
+    let t = timers.clone();
+    o.set("setTimer", Function::new(ctx.clone(), move |id: u32, ms: f64, repeat: bool| {
+        let d = Duration::from_secs_f64(ms.max(0.0) / 1000.0);
+        t.borrow_mut().push(Timer { id, due: Instant::now() + d, every: repeat.then_some(d.max(Duration::from_millis(1))) });
+    })?)?;
+    let t = timers.clone();
+    o.set("clearTimer", Function::new(ctx.clone(), move |id: u32| t.borrow_mut().retain(|x| x.id != id))?)?;
+
+    let path = storage_path(storage_key);
+    let p = path.clone();
+    o.set("storageLoad", Function::new(ctx.clone(), move || {
+        p.as_ref().and_then(|p| fs::read_to_string(p).ok()).unwrap_or_else(|| "{}".into())
+    })?)?;
+    o.set("storageSave", Function::new(ctx.clone(), move |json: String| {
+        if let Some(p) = &path {
+            let _ = fs::create_dir_all(p.parent().unwrap());
+            let _ = fs::write(p, json);
+        }
+    })?)?;
+
+    let (files, tx, n) = (files.clone(), fetch_tx.clone(), fetches.clone());
+    o.set("fetch", Function::new(ctx.clone(), move |id: u32, url: String, method: String, headers: Vec<Vec<String>>, body: Option<String>| {
+        n.set(n.get() + 1);
+        let headers: Vec<(String, String)> = headers.into_iter().filter_map(|h| Some((h.first()?.clone(), h.get(1)?.clone()))).collect();
+        if url.starts_with("http://") || url.starts_with("https://") {
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let done = http_fetch(&url, &method, &headers, body).unwrap_or_else(|e| FetchDone {
+                    id, status: 0, url: url.clone(), headers: vec![], body: String::new(), error: Some(e),
+                });
+                let _ = tx.send(FetchDone { id, ..done });
+            });
+        } else {
+            let done = match files.read(&url) {
+                Ok(body) => FetchDone { id, status: 200, url: format!("{BASE_URL}{}", crate::files::normalize("", &url)), headers: vec![], body, error: None },
+                Err(_) => FetchDone { id, status: 404, url, headers: vec![], body: String::new(), error: None },
+            };
+            let _ = tx.send(done);
+        }
+    })?)?;
+    ctx.globals().set("__host", o)
+}
+
 impl Page {
-    pub fn load(html: &str, files: &Files) -> Result<Self, String> {
-        let mut html_doc = HtmlDocument::from_html(html, DocumentConfig::default());
+    pub fn load(html: &str, files: Files, storage_key: &str) -> Result<Self, String> {
+        let files = Arc::new(files);
+        let config = DocumentConfig {
+            base_url: Some(BASE_URL.into()),
+            net_provider: Some(Arc::new(FileProvider(files.clone()))),
+            ..Default::default()
+        };
+        let mut html_doc = HtmlDocument::from_html(html, config);
         html_doc.set_viewport(Viewport::new(800, 600, 1.0, ColorScheme::Light));
+        html_doc.handle_messages();
         let title = html_doc
             .query_selector("title")
             .ok()
             .flatten()
             .map(|t| html_doc.get_node(t).unwrap().text_content().trim().to_string());
-        let scripts: Vec<(Option<String>, String)> = html_doc
-            .query_selector_all("script")
-            .unwrap_or_default()
-            .into_iter()
-            .map(|id| {
-                let n = html_doc.get_node(id).unwrap();
-                let src = n.element_data().and_then(|e| e.attr(LocalName::from("src"))).map(str::to_string);
-                (src, n.text_content())
-            })
-            .collect();
+        let mut classic = vec![];
+        let mut deferred = vec![];
+        for id in html_doc.query_selector_all("script").unwrap_or_default() {
+            let n = html_doc.get_node(id).unwrap();
+            let Some(e) = n.element_data() else { continue };
+            let attr = |name: &str| e.attr(LocalName::from(name)).map(str::to_string);
+            let module = attr("type").is_some_and(|t| t == "module");
+            if attr("type").is_some_and(|t| !t.is_empty() && t != "module" && !t.contains("javascript")) {
+                continue;
+            }
+            let script = (attr("src"), n.text_content(), module);
+            if module || (attr("defer").is_some() && script.0.is_some()) {
+                deferred.push(script);
+            } else {
+                classic.push(script);
+            }
+        }
 
         let doc = Rc::new(RefCell::new(html_doc));
         let rt = Runtime::new().map_err(|e| e.to_string())?;
+        rt.set_loader(ModuleLoader(files.clone()), ModuleLoader(files.clone()));
         let js = JsContext::full(&rt).map_err(|e| e.to_string())?;
-        js.with(|ctx| bind(&ctx, &doc)).map_err(|e| e.to_string())?;
-        let mut page = Page { doc, errors: vec![], title, js, _rt: rt };
+        let timers = Rc::new(RefCell::new(vec![]));
+        let (fetch_tx, fetch_rx) = mpsc::channel();
+        let fetches = Rc::new(Cell::new(0));
+        js.with(|ctx| {
+            bind(&ctx, &doc)?;
+            bind_host(&ctx, &files, &timers, &fetch_tx, &fetches, storage_key)
+        })
+        .map_err(|e| e.to_string())?;
+        let mut page = Page { doc, errors: vec![], title, timers, fetch_rx, fetches, js, _rt: rt };
         page.eval("prelude.js", PRELUDE);
-        for (src, inline) in scripts {
-            match src {
-                None => page.eval("<script>", &inline),
+        for (src, inline, module) in classic.into_iter().chain(deferred) {
+            let (name, code) = match src {
+                None => ("<script>".to_string(), inline),
                 Some(src) => match files.read(&src) {
-                    Ok(code) => page.eval(&src, &code),
-                    Err(e) => page.errors.push(e),
+                    Ok(code) => (crate::files::normalize("", &src), code),
+                    Err(e) => {
+                        page.errors.push(e);
+                        continue;
+                    }
                 },
-            }
+            };
+            if module { page.eval_module(&name, code) } else { page.eval(&name, &code) }
         }
+        page.call("__ready", ());
         Ok(page)
     }
 
     pub fn eval(&mut self, name: &str, code: &str) {
-        let r = self.js.with(|ctx| ctx.eval::<(), _>(code).catch(&ctx).map_err(|e| e.to_string()));
+        let r = self.js.with(|ctx| ctx.eval::<(), _>(code).catch(&ctx).map_err(describe));
         if let Err(e) = r {
             self.errors.push(format!("{name}: {e}"));
+        }
+        self.run_jobs();
+    }
+
+    fn eval_module(&mut self, name: &str, code: String) {
+        let r = self.js.with(|ctx| {
+            let promise = Module::evaluate(ctx.clone(), name, code).catch(&ctx).map_err(describe)?;
+            match promise.finish::<Value>().catch(&ctx) {
+                Ok(_) => Ok(()),
+                Err(CaughtError::Error(rquickjs::Error::WouldBlock)) => Ok(()),
+                Err(e) => Err(describe(e)),
+            }
+        });
+        if let Err(e) = r {
+            self.errors.push(format!("{name}: {e}"));
+        }
+        self.run_jobs();
+    }
+
+    fn call<A: for<'js> rquickjs::function::IntoArgs<'js>>(&mut self, name: &str, args: A) {
+        let r = self.js.with(|ctx| -> Result<(), String> {
+            let f: Function = ctx.globals().get(name).map_err(|e| e.to_string())?;
+            f.call::<_, ()>(args).catch(&ctx).map_err(describe)
+        });
+        if let Err(e) = r {
+            self.errors.push(e);
+        }
+        self.run_jobs();
+    }
+
+    fn run_jobs(&mut self) {
+        let errors = &mut self.errors;
+        self.js.with(|ctx| {
+            // SAFETY: `ctx` is live for this closure; QuickJS runs jobs on this runtime only.
+            let rt = unsafe { qjs::JS_GetRuntime(ctx.as_raw().as_ptr()) };
+            for _ in 0..100_000 {
+                let mut job_ctx = ptr::null_mut();
+                match unsafe { qjs::JS_ExecutePendingJob(rt, &mut job_ctx) } {
+                    0 => break,
+                    r if r < 0 => {
+                        let e: rquickjs::Result<()> = Err(rquickjs::Error::Exception);
+                        if let Err(e) = e.catch(&ctx) {
+                            errors.push(describe(e));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        });
+    }
+
+    /// When the page next needs to run without user input, if ever.
+    pub fn next_wake(&self) -> Option<Instant> {
+        let timer = self.timers.borrow().iter().map(|t| t.due).min();
+        let net = (self.fetches.get() > 0).then(|| Instant::now() + Duration::from_millis(16));
+        timer.into_iter().chain(net).min()
+    }
+
+    /// Runs due timers and delivers finished network requests.
+    pub fn tick(&mut self) {
+        while let Ok(done) = self.fetch_rx.try_recv() {
+            self.fetches.set(self.fetches.get().saturating_sub(1));
+            let headers: Vec<Vec<String>> = done.headers.into_iter().map(|(k, v)| vec![k, v]).collect();
+            self.call("__fetchDone", (done.id, done.status, done.url, headers, done.body, done.error));
+        }
+        let now = Instant::now();
+        let mut due: Vec<(Instant, u32)> = vec![];
+        self.timers.borrow_mut().retain_mut(|t| {
+            if t.due > now {
+                return true;
+            }
+            due.push((t.due, t.id));
+            match t.every {
+                Some(every) => {
+                    t.due = (t.due + every).max(now);
+                    true
+                }
+                None => false,
+            }
+        });
+        due.sort();
+        for (_, id) in due {
+            self.call("__fireTimer", (id,));
         }
     }
 
@@ -387,13 +595,18 @@ impl Page {
     }
 
     pub fn resolve(&mut self) {
-        self.doc.borrow_mut().resolve(0.0);
+        let mut doc = self.doc.borrow_mut();
+        doc.handle_messages();
+        doc.resolve(0.0);
     }
 
     pub fn handle(&mut self, event: UiEvent) {
-        let mut doc = self.doc.borrow_mut();
-        let handler = JsEvents { js: &self.js, errors: &mut self.errors };
-        EventDriver::new(&mut *doc, handler).handle_ui_event(event);
+        {
+            let mut doc = self.doc.borrow_mut();
+            let handler = JsEvents { js: &self.js, errors: &mut self.errors };
+            EventDriver::new(&mut *doc, handler).handle_ui_event(event);
+        }
+        self.run_jobs();
     }
 }
 
@@ -489,7 +702,7 @@ mod tests {
             });
         "#;
         let files = Files::Embedded(vec![("main.js".into(), js.into())]);
-        let mut page = Page::load(html, &files).unwrap();
+        let mut page = Page::load(html, files, "test").unwrap();
         assert!(page.errors.is_empty(), "{:?}", page.errors);
         page.resolve();
         for _ in 0..2 {
@@ -506,8 +719,8 @@ mod tests {
     fn template_counter_round_trip() {
         let dir = std::env::temp_dir().join(format!("hui-test-{}", std::process::id()));
         crate::create(&dir).unwrap();
-        let files = Files::Dir(dir.clone());
-        let mut page = Page::load(&files.read("index.html").unwrap(), &files).unwrap();
+        let html = fs::read_to_string(dir.join("index.html")).unwrap();
+        let mut page = Page::load(&html, Files::Dir(dir.clone()), "test").unwrap();
         assert!(page.errors.is_empty(), "{:?}", page.errors);
         assert_eq!(page.title.as_deref(), Some("Hello hui"));
         page.resolve();
@@ -525,8 +738,9 @@ mod tests {
 
     #[test]
     fn todo_example_add_toggle_filter_clear_delete() {
-        let files = Files::Dir(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/todo"));
-        let mut page = Page::load(&files.read("index.html").unwrap(), &files).unwrap();
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/todo");
+        let html = fs::read_to_string(dir.join("index.html")).unwrap();
+        let mut page = Page::load(&html, Files::Dir(dir), "test").unwrap();
         assert!(page.errors.is_empty(), "{:?}", page.errors);
 
         click(&mut page, "#new");
@@ -549,5 +763,51 @@ mod tests {
         assert!(all_text(&page, "li").is_empty());
         assert_eq!(all_text(&page, "footer.hidden").len(), 1);
         assert!(page.errors.is_empty(), "{:?}", page.errors);
+    }
+
+    #[test]
+    fn event_loop_modules_stylesheets_fetch_storage_and_hash() {
+        let html = r#"<head><link rel="stylesheet" href="/assets/app.css"></head>
+            <body><p id="out"></p><div id="box"></div>
+            <script>window.order = ["classic"]; document.addEventListener("DOMContentLoaded", () => order.push("ready"));</script>
+            <script type="module" src="./src/main.js"></script></body>"#;
+        let files = Files::Embedded(vec![
+            ("assets/app.css".into(), "#box { width: 123px; height: 10px; }".into()),
+            ("src/util.js".into(), "export const twice = (n) => n * 2;".into()),
+            ("data/n.json".into(), r#"{"n": 21}"#.into()),
+            ("src/main.js".into(), r#"
+                import { twice } from "./util.js";
+                order.push("module");
+                const log = (s) => order.push(s);
+                setTimeout(() => log("timeout"), 0);
+                Promise.resolve().then(() => log("microtask"));
+                let ticks = 0;
+                const iv = setInterval(() => { if (++ticks === 2) { clearInterval(iv); log("interval x2"); } }, 0);
+                requestAnimationFrame((t) => log(typeof t === "number" ? "raf" : "raf?"));
+                fetch("../data/n.json").then((r) => r.json()).then((j) => log("fetch " + twice(j.n)));
+                fetch("missing.json").then((r) => log("status " + r.status));
+                localStorage.setItem("k", "v");
+                addEventListener("hashchange", () => log("hash " + location.hash));
+                location.hash = "active";
+                log("width " + document.getElementById("box").getBoundingClientRect().width);
+            "#.into()),
+        ]);
+        let mut page = Page::load(html, files, "hui-test-event-loop").unwrap();
+        page.resolve();
+        for _ in 0..20 {
+            let Some(at) = page.next_wake() else { break };
+            std::thread::sleep(at.saturating_duration_since(Instant::now()));
+            page.tick();
+        }
+        page.eval("check", r#"document.getElementById("out").textContent = order.join(",") + "|" + localStorage.getItem("k");"#);
+        let out = text(&page, "#out");
+        assert!(page.errors.is_empty(), "{:?}", page.errors);
+        for want in ["classic,module,width 123", "microtask", "ready", "timeout", "interval x2", "raf", "fetch 42", "status 404", "hash #active", "|v"] {
+            assert!(out.contains(want), "missing {want:?} in {out}");
+        }
+        assert!(out.find("microtask") < out.find("timeout"), "{out}");
+        if let Some(p) = storage_path("hui-test-event-loop") {
+            fs::remove_file(p).ok();
+        }
     }
 }

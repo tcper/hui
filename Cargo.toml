@@ -28,7 +28,8 @@ blitz-traits = "0.3.0-beta.6"
 gpui = { package = "gpui-pre", version = "=0.3.16" }
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.16", default-features = false, features = ["font-kit", "runtime_shaders"] }
 keyboard-types = "0.8"
-rquickjs = "0.15"
+rquickjs = { version = "0.15", features = ["loader"] }
+ureq = "3"
 
 [profile.release]
 opt-level = "z"

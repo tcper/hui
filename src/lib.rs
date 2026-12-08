@@ -101,13 +101,16 @@
 #![warn(missing_docs)]
 
 mod dom;
+mod files;
 mod render;
 
 use blitz_traits::events::{
     BlitzKeyEvent, BlitzPointerEvent, BlitzPointerId, KeyState, MouseEventButton, MouseEventButtons,
     PointerCoords, PointerDetails, UiEvent,
 };
-use dom::{Files, Page};
+use dom::Page;
+use files::Files;
+use std::time::Instant;
 use gpui::{prelude::FluentBuilder, *};
 use keyboard_types::{Code, Key, Location};
 use std::{fs, path::Path, process::exit};
@@ -148,12 +151,14 @@ pub fn create(dir: impl AsRef<Path>) -> Result<(), String> {
 /// hui::run("ui");
 /// ```
 pub fn run(dir: impl AsRef<Path>) {
-    let files = Files::Dir(dir.as_ref().to_path_buf());
+    let dir = dir.as_ref();
+    let files = Files::Dir(dir.to_path_buf());
     let html = files.read("index.html").unwrap_or_else(|e| {
         eprintln!("{e}");
         exit(1);
     });
-    open(&html, files);
+    let key = fs::canonicalize(dir).map(|p| p.display().to_string()).unwrap_or_default();
+    open(&html, files, &key);
 }
 
 /// An app whose HTML and scripts live in memory, so they can be compiled into the binary.
@@ -187,12 +192,12 @@ impl App {
 
     /// Opens the window and runs until it closes.
     pub fn run(self) {
-        open(&self.html, Files::Embedded(self.files));
+        open(&self.html, Files::Embedded(self.files), "embedded");
     }
 }
 
-fn open(html: &str, files: Files) {
-    let page = Page::load(html, &files).unwrap_or_else(|e| {
+fn open(html: &str, files: Files, storage_key: &str) {
+    let page = Page::load(html, files, storage_key).unwrap_or_else(|e| {
         eprintln!("{e}");
         exit(1);
     });
@@ -209,7 +214,7 @@ fn open(html: &str, files: Files) {
             cx.new(|cx| {
                 let focus = cx.focus_handle();
                 window.focus(&focus, cx);
-                View { page, focus, reported: 0 }
+                View { page, focus, reported: 0, wake: None }
             })
         });
         window.detach_and_log_err(cx);
@@ -222,6 +227,7 @@ struct View {
     page: Page,
     focus: FocusHandle,
     reported: usize,
+    wake: Option<(Instant, Task<()>)>,
 }
 
 fn mods(m: &Modifiers) -> keyboard_types::Modifiers {
@@ -299,6 +305,22 @@ impl Render for View {
         let size = window.viewport_size();
         self.page.set_viewport(f32::from(size.width) as u32, f32::from(size.height) as u32, window.scale_factor());
         self.page.resolve();
+        match self.page.next_wake() {
+            Some(at) if self.wake.as_ref().is_none_or(|(t, _)| *t != at) => {
+                let delay = at.saturating_duration_since(Instant::now());
+                let task = cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(delay).await;
+                    let _ = this.update(cx, |view, cx| {
+                        view.wake = None;
+                        view.page.tick();
+                        cx.notify();
+                    });
+                });
+                self.wake = Some((at, task));
+            }
+            None => self.wake = None,
+            _ => {}
+        }
         for e in &self.page.errors[self.reported..] {
             eprintln!("{e}");
         }
