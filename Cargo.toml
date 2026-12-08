@@ -1,10 +1,21 @@
 [package]
-name = "hui"
+name = "hui-rs"
 version = "0.1.0"
 edition = "2024"
 description = "Write desktop apps in HTML + JS, rendered natively by GPUI. No browser engine, ~3 MB binary."
 license = "MIT"
 repository = "https://github.com/tcper/hui"
+readme = "README.md"
+keywords = ["gpui", "html", "gui", "desktop", "quickjs"]
+categories = ["gui", "command-line-utilities"]
+exclude = ["docs/"]
+
+[lib]
+name = "hui"
+
+[[bin]]
+name = "hui"
+path = "src/main.rs"
 
 [dependencies]
 ego-tree = "0.11"

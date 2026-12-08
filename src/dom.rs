@@ -1,6 +1,6 @@
 use rquickjs::{CatchResultExt, Context as JsContext, Ctx, Function, Object, Runtime};
 use scraper::{Html, Node as HtmlNode};
-use std::{cell::RefCell, fs, path::Path, rc::Rc};
+use std::{cell::RefCell, fs, path::PathBuf, rc::Rc};
 
 const PRELUDE: &str = include_str!("prelude.js");
 
@@ -179,6 +179,26 @@ fn bind<'js>(ctx: &Ctx<'js>, dom: &Rc<RefCell<Dom>>) -> rquickjs::Result<()> {
     ctx.globals().set("__dom", o)
 }
 
+pub enum Files {
+    Dir(PathBuf),
+    Embedded(Vec<(String, String)>),
+}
+
+impl Files {
+    pub fn read(&self, path: &str) -> Result<String, String> {
+        match self {
+            Files::Dir(dir) => {
+                fs::read_to_string(dir.join(path)).map_err(|e| format!("{}: {e}", dir.join(path).display()))
+            }
+            Files::Embedded(files) => files
+                .iter()
+                .find(|(name, _)| name == path)
+                .map(|(_, code)| code.clone())
+                .ok_or_else(|| format!("{path}: not embedded; add it with App::file")),
+        }
+    }
+}
+
 pub struct Page {
     pub dom: Rc<RefCell<Dom>>,
     pub errors: Vec<String>,
@@ -187,10 +207,8 @@ pub struct Page {
 }
 
 impl Page {
-    pub fn load(dir: &Path) -> Result<Self, String> {
-        let html = fs::read_to_string(dir.join("index.html"))
-            .map_err(|e| format!("{}: {e}", dir.join("index.html").display()))?;
-        let dom = Rc::new(RefCell::new(Dom::parse(&html)));
+    pub fn load(html: &str, files: &Files) -> Result<Self, String> {
+        let dom = Rc::new(RefCell::new(Dom::parse(html)));
         let rt = Runtime::new().map_err(|e| e.to_string())?;
         let js = JsContext::full(&rt).map_err(|e| e.to_string())?;
         js.with(|ctx| bind(&ctx, &dom)).map_err(|e| e.to_string())?;
@@ -200,9 +218,9 @@ impl Page {
         for s in scripts {
             match s {
                 Script::Inline(code) => page.eval("<script>", &code),
-                Script::Src(src) => match fs::read_to_string(dir.join(&src)) {
+                Script::Src(src) => match files.read(&src) {
                     Ok(code) => page.eval(&src, &code),
-                    Err(e) => page.errors.push(format!("{src}: {e}")),
+                    Err(e) => page.errors.push(e),
                 },
             }
         }
@@ -235,7 +253,8 @@ mod tests {
     fn template_counter_round_trip() {
         let dir = std::env::temp_dir().join(format!("hui-test-{}", std::process::id()));
         crate::create(&dir).unwrap();
-        let mut page = Page::load(&dir).unwrap();
+        let files = Files::Dir(dir.clone());
+        let mut page = Page::load(&files.read("index.html").unwrap(), &files).unwrap();
         assert!(page.errors.is_empty(), "{:?}", page.errors);
         assert_eq!(page.dom.borrow().title.as_deref(), Some("Hello hui"));
 

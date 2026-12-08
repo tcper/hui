@@ -4,13 +4,15 @@
 
 **Write desktop apps in HTML + JS. Rendered natively by GPUI. No browser inside.**
 
+[![crates.io](https://img.shields.io/crates/v/hui-rs.svg)](https://crates.io/crates/hui-rs)
+[![docs.rs](https://img.shields.io/docsrs/hui-rs)](https://docs.rs/hui-rs)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Rust](https://img.shields.io/badge/rust-2024-orange.svg)
 ![Platform](https://img.shields.io/badge/platform-macOS-lightgrey.svg)
 ![Binary size](https://img.shields.io/badge/binary-~3%20MB-brightgreen.svg)
 ![Status](https://img.shields.io/badge/status-experimental-yellow.svg)
 
-<img src="docs/screenshot.png" alt="The hui starter app: a counter window drawn by GPUI from index.html" width="720">
+<img src="https://raw.githubusercontent.com/tcper/hui/main/docs/screenshot.png" alt="The hui starter app: a counter window drawn by GPUI from index.html" width="720">
 
 </div>
 
@@ -39,8 +41,10 @@ hui is not a browser. It is for small apps that you want to describe with famili
 Install the CLI (needs a [Rust toolchain](https://rustup.rs)):
 
 ```sh
-cargo install --git https://github.com/tcper/hui
+cargo install hui-rs
 ```
+
+The crate is called `hui-rs` because `hui` was taken on crates.io. The command it installs is `hui`.
 
 Create and run a project:
 
@@ -97,6 +101,25 @@ document.getElementById("inc").addEventListener("click", () => {
 ```
 
 `<title>` becomes the window title. Scripts run in order, both `<script src="...">` and inline `<script>` blocks.
+
+## Use as a library
+
+Add hui to your own Rust app and ship **one binary with the UI built in**:
+
+```toml
+[dependencies]
+hui-rs = "0.1"   # imported as `hui`
+```
+
+```rust
+fn main() {
+    hui::App::new(include_str!("ui/index.html"))
+        .file("main.js", include_str!("ui/main.js"))
+        .run();
+}
+```
+
+Or open a folder at runtime with `hui::run("ui")`, or scaffold one with `hui::create("ui")`.
 
 ## How it works
 
@@ -161,14 +184,15 @@ Unknown classes are ignored.
 - [ ] `fetch`
 - [ ] Hot reload on file save
 - [ ] More events (`input`, `keydown`, `mouseenter`)
-- [ ] `hui build`: bundle a project into one app binary
+- [ ] `hui build`: bundle a project into one app binary (today: use the library with `include_str!`)
 - [ ] Linux and Windows testing
 
 ## Project layout
 
 ```
 src/
-├── main.rs         CLI (create, run) and the GPUI renderer
+├── lib.rs          Public API (App, run, create) and the GPUI renderer
+├── main.rs         The `hui` CLI
 ├── dom.rs          HTML parsing, the DOM, and the QuickJS bindings
 ├── prelude.js      The JS-side DOM API
 ├── style.rs        Tag defaults and the class → GPUI mapping
