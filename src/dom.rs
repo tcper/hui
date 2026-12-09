@@ -316,6 +316,34 @@ fn bind<'js>(ctx: &Ctx<'js>, doc: &SharedDoc, open_select: &Rc<Cell<Option<NodeI
         }
         d.mutate().set_attribute(nid(id), attr_qual("value"), &v);
     });
+    // Text field selections, in UTF-16 code units as JS strings count.
+    native!("selection", |d, id: f64| {
+        let input = d.get_node(nid(id)).and_then(|n| n.element_data()).and_then(|e| e.text_input_data());
+        let Some(editor) = input.map(|i| &i.editor) else { return vec![] };
+        let text = editor.raw_text();
+        let sel = editor.raw_selection();
+        let range = sel.text_range();
+        let units = |byte: usize| text.get(..byte).map_or(0, |s| s.encode_utf16().count()) as f64;
+        let backward = sel.anchor().index() > sel.focus().index();
+        vec![units(range.start), units(range.end), if backward { 1.0 } else { 0.0 }]
+    });
+    native!("setSelection", |d, id: f64, start: f64, end: f64, backward: bool| {
+        let Some(text) = d.get_node(nid(id)).and_then(|n| n.element_data()).and_then(|e| e.text_input_data()).map(|i| i.editor.raw_text().to_string()) else {
+            return;
+        };
+        let byte = |units: f64| {
+            let mut count = 0.0;
+            for (i, c) in text.char_indices() {
+                if count >= units {
+                    return i;
+                }
+                count += c.len_utf16() as f64;
+            }
+            text.len()
+        };
+        let (s, e) = (byte(start), byte(end.max(start)));
+        d.with_text_input(nid(id), |mut driver| if backward { driver.select_byte_range(e, s) } else { driver.select_byte_range(s, e) });
+    });
     native!("checked", |d, id: f64| d
         .get_node(nid(id))
         .and_then(|n| n.element_data())
@@ -1754,6 +1782,24 @@ mod tests {
             "compositionstart() | compositionupdate(n) | compositionupdate(ni) | input 你 true | compositionend(你) \
              | keydown Enter true | keydown Enter false"
         );
+        assert!(page.errors.is_empty(), "{:?}", page.errors);
+    }
+
+    #[test]
+    fn text_fields_read_and_set_their_selection_and_replace_ranges() {
+        let html = r#"<textarea id="t">héllo 🙂 world</textarea><script>window.t = document.getElementById("t");</script>"#;
+        let mut page = Page::load(html, Files::Embedded(vec![]), "hui-test-selection").unwrap();
+        page.resolve();
+        page.eval("focus", "t.focus(); t.setSelectionRange(6, 8);");
+        assert_eq!(js(&page, "[t.selectionStart, t.selectionEnd, t.selectionDirection, t.value.slice(t.selectionStart, t.selectionEnd)].join()"), "6,8,forward,🙂");
+        page.eval("mention", "t.setSelectionRange(1, 3, 'backward');");
+        assert_eq!(js(&page, "[t.selectionStart, t.selectionEnd, t.selectionDirection].join()"), "1,3,backward");
+        page.eval("replace", "t.setRangeText('@ana ', 9, 14, 'end');");
+        assert_eq!(js(&page, "[t.value, t.selectionStart, t.selectionEnd].join('|')"), "héllo 🙂 @ana |14|14");
+        key(&mut page, keyboard_types::Key::Character("!".into()), Some("!"));
+        assert_eq!(js(&page, "t.value"), "héllo 🙂 @ana !", "typing continues at the new caret");
+        page.eval("select", "t.select();");
+        assert_eq!(js(&page, "t.selectionEnd"), "15");
         assert!(page.errors.is_empty(), "{:?}", page.errors);
     }
 

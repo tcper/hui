@@ -291,6 +291,32 @@
       D.setValue(this.__id, v);
     }
     get files() { return this.localName === "input" && this.type === "file" ? this.__files ?? fileList([]) : undefined; }
+    get selectionStart() { return isTextField(this) ? (D.selection(this.__id)[0] ?? this.value.length) : null; }
+    set selectionStart(v) { this.setSelectionRange(v, Math.max(v, this.selectionEnd)); }
+    get selectionEnd() { return isTextField(this) ? (D.selection(this.__id)[1] ?? this.value.length) : null; }
+    set selectionEnd(v) { this.setSelectionRange(Math.min(this.selectionStart, v), v); }
+    get selectionDirection() { return isTextField(this) ? (D.selection(this.__id)[2] ? "backward" : "forward") : null; }
+    setSelectionRange(start, end, direction) {
+      if (!isTextField(this)) return;
+      const n = this.value.length;
+      const s = Math.min(Math.max(+start || 0, 0), n);
+      D.setSelection(this.__id, s, Math.min(Math.max(+end || 0, s), n), direction === "backward");
+    }
+    select() { this.setSelectionRange(0, this.value.length); }
+    setRangeText(text, start = this.selectionStart, end = this.selectionEnd, mode = "preserve") {
+      const [s0, e0] = [this.selectionStart, this.selectionEnd];
+      const v = this.value;
+      start = Math.min(start, v.length);
+      end = Math.min(Math.max(end, start), v.length);
+      text = String(text);
+      this.value = v.slice(0, start) + text + v.slice(end);
+      const after = start + text.length, delta = text.length - (end - start);
+      const keep = (i) => (i > end ? i + delta : i > start ? (mode === "preserve" ? start : i) : i);
+      if (mode === "select") this.setSelectionRange(start, after);
+      else if (mode === "start") this.setSelectionRange(start, start);
+      else if (mode === "end") this.setSelectionRange(after, after);
+      else this.setSelectionRange(keep(s0), keep(e0));
+    }
     get defaultValue() { return this.localName === "textarea" ? this.textContent : this.getAttribute("value") ?? ""; }
     set defaultValue(v) { this.localName === "textarea" ? (this.textContent = v) : this.setAttribute("value", v); }
     get defaultChecked() { return this.hasAttribute("checked"); }
