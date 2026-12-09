@@ -24,12 +24,20 @@ fn main() {
                 }
             }
         }
+        [] if hui::run_bundled() => {}
+        ["bundle", dir] | ["bundle", dir, _] => match hui::bundle(dir, args.get(3).copied().unwrap_or(".")) {
+            Ok(app) => println!("Created {}", app.display()),
+            Err(e) => {
+                eprintln!("{e}");
+                exit(1);
+            }
+        },
         ["dev"] => hui::dev("."),
         ["dev", dir] => hui::dev(dir),
         ["run"] => hui::run("."),
         ["run", dir] => hui::run(dir),
         _ => {
-            eprintln!("usage:\n  hui create <name>\n  hui run [dir]\n  hui dev [dir]                                      (reloads on change, F12 inspects)\n  hui shot <dir|file.html> <out.png> [WIDTHxHEIGHT]   (with --features screenshot)");
+            eprintln!("usage:\n  hui create <name>\n  hui run [dir]\n  hui dev [dir]                                      (reloads on change, F12 inspects)\n  hui bundle <dir> [out]                             (makes <title>.app from a built front end)\n  hui shot <dir|file.html> <out.png> [WIDTHxHEIGHT]   (with --features screenshot)");
             exit(2);
         }
     }

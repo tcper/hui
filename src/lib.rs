@@ -42,7 +42,8 @@
 //!     .run();
 //! ```
 //!
-//! Or load a project folder at runtime with [`run`], and scaffold one with [`create`].
+//! Or load a project folder at runtime with [`run`], scaffold one with [`create`], and turn a
+//! built front end into a double-clickable macOS app with [`bundle`].
 //! The `hui` command does both: `cargo install hui-rs`, then `hui create myapp` and
 //! `hui run myapp`. While you work on it, `hui dev myapp` ([`dev`]) reloads the app whenever
 //! a file changes, and F12 opens an element inspector.
@@ -225,11 +226,107 @@ pub fn dev(dir: impl AsRef<Path>) {
     App::dir(dir).dev().run();
 }
 
-fn load_dir(dir: &Path, bridge: Rc<Bridge>) -> Result<Page, String> {
+fn load_dir(dir: &Path, key: Option<&str>, bridge: Rc<Bridge>) -> Result<Page, String> {
     let files = Files::Dir(dir.to_path_buf());
     let html = files.read("index.html")?;
-    let key = fs::canonicalize(dir).map(|p| p.display().to_string()).unwrap_or_default();
+    let key = key.map(str::to_string).unwrap_or_else(|| fs::canonicalize(dir).map(|p| p.display().to_string()).unwrap_or_default());
     Page::load_with(&html, files, &key, bridge)
+}
+
+/// Makes a macOS app bundle, `<title>.app`, in `out` from a built front end in `dir`.
+///
+/// The bundle holds a copy of the running `hui` binary and the files of `dir`. Opened from
+/// Finder, it runs them like [`run`]. The app is named after the page's `<title>` (or the
+/// folder), and takes its version from a `package.json` next to `dir`, if there is one.
+/// Returns the path of the `.app`.
+///
+/// ```no_run
+/// let app = hui::bundle("dist", ".").unwrap();   // ./My App.app
+/// ```
+pub fn bundle(dir: impl AsRef<Path>, out: impl AsRef<Path>) -> Result<PathBuf, String> {
+    let dir = dir.as_ref();
+    let html = fs::read_to_string(dir.join("index.html")).map_err(|e| format!("{}: {e}", dir.join("index.html").display()))?;
+    let title = html.split_once("<title>").and_then(|(_, rest)| rest.split_once("</title>")).map(|(t, _)| t.trim().to_string());
+    let folder = fs::canonicalize(dir).ok().and_then(|d| d.file_name().map(|n| n.to_string_lossy().to_string()));
+    let name: String = title
+        .filter(|t| !t.is_empty())
+        .or(folder)
+        .unwrap_or_else(|| "App".into())
+        .chars()
+        .filter(|c| !matches!(c, '/' | ':' | '\\'))
+        .collect();
+    let id: String = name.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    let id = format!("dev.hui.{}", id.trim_matches('-'));
+    let version = fs::read_to_string(dir.join("../package.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .and_then(|p| p["version"].as_str().map(str::to_string))
+        .unwrap_or_else(|| "1.0.0".into());
+
+    let app = out.as_ref().join(format!("{name}.app"));
+    if app.exists() {
+        fs::remove_dir_all(&app).map_err(|e| format!("{}: {e}", app.display()))?;
+    }
+    let contents = app.join("Contents");
+    fs::create_dir_all(contents.join("MacOS")).map_err(|e| e.to_string())?;
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    fs::copy(&exe, contents.join("MacOS").join(&name)).map_err(|e| format!("{}: {e}", exe.display()))?;
+    copy_dir(dir, &contents.join("Resources/app")).map_err(|e| e.to_string())?;
+    let escape = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;");
+    let plist = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>{n}</string>
+  <key>CFBundleDisplayName</key><string>{n}</string>
+  <key>CFBundleExecutable</key><string>{n}</string>
+  <key>CFBundleIdentifier</key><string>{id}</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>{v}</string>
+  <key>CFBundleVersion</key><string>{v}</string>
+  <key>LSMinimumSystemVersion</key><string>11.0</string>
+  <key>NSHighResolutionCapable</key><true/>
+</dict>
+</plist>
+"#,
+        n = escape(&name),
+        v = escape(&version),
+    );
+    fs::write(contents.join("Info.plist"), plist).map_err(|e| e.to_string())?;
+    // An ad-hoc signature keeps macOS from calling a downloaded copy "damaged"; best effort.
+    let _ = std::process::Command::new("codesign").args(["--force", "--deep", "--sign", "-"]).arg(&app).output();
+    Ok(app)
+}
+
+fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            copy_dir(&entry.path(), &to.join(entry.file_name()))?;
+        } else {
+            fs::copy(entry.path(), to.join(entry.file_name()))?;
+        }
+    }
+    Ok(())
+}
+
+/// If `exe` is the binary of an app made by [`bundle`], its files and bundle identifier.
+fn bundled_app(exe: &Path) -> Option<(PathBuf, String)> {
+    let contents = exe.parent()?.parent()?;
+    let app = contents.join("Resources/app");
+    let plist = fs::read_to_string(contents.join("Info.plist")).ok()?;
+    let id = plist.split_once("<key>CFBundleIdentifier</key>")?.1.split_once("<string>")?.1.split_once("</string>")?.0;
+    app.join("index.html").is_file().then(|| (app, id.to_string()))
+}
+
+/// Runs the app this binary was bundled with by [`bundle`], and returns `false` when it was
+/// not bundled. The `hui` command calls it when started with no arguments, as Finder does.
+pub fn run_bundled() -> bool {
+    let Some((dir, id)) = std::env::current_exe().ok().and_then(|exe| bundled_app(&exe)) else { return false };
+    App::dir(dir).storage_key(id).run();
+    true
 }
 
 /// The latest modification time of anything under `dir`, skipping hidden folders and build output.
@@ -290,6 +387,7 @@ pub fn screenshot(path: impl AsRef<Path>, width: f32, height: f32) -> Result<ima
 pub struct App {
     source: Source,
     dev: bool,
+    storage: Option<String>,
     bridge: Bridge,
 }
 
@@ -381,7 +479,15 @@ impl App {
     }
 
     fn with(source: Source) -> Self {
-        App { source, dev: false, bridge: Bridge::new(true) }
+        App { source, dev: false, storage: None, bridge: Bridge::new(true) }
+    }
+
+    /// Names the `localStorage` of this app. It is saved in `~/.hui/storage/<key>.json`. By
+    /// default an [`App::dir`] app uses its folder's path and an [`App::new`] app shares
+    /// `embedded`, so give a shipped app its own key, such as a bundle identifier.
+    pub fn storage_key(mut self, key: impl Into<String>) -> Self {
+        self.storage = Some(key.into());
+        self
     }
 
     /// Provides the contents for `<script src="path">` in the HTML of an [`App::new`] app.
@@ -439,8 +545,11 @@ impl App {
     fn page(self) -> (Result<Page, String>, Option<PathBuf>) {
         let bridge = Rc::new(self.bridge);
         match self.source {
-            Source::Embedded { html, files } => (Page::load_with(&html, Files::Embedded(files), "embedded", bridge), None),
-            Source::Dir(dir) => (load_dir(&dir, bridge), self.dev.then_some(dir)),
+            Source::Embedded { html, files } => {
+                let key = self.storage.as_deref().unwrap_or("embedded");
+                (Page::load_with(&html, Files::Embedded(files), key, bridge), None)
+            }
+            Source::Dir(dir) => (load_dir(&dir, self.storage.as_deref(), bridge), self.dev.then_some(dir)),
         }
     }
 
@@ -617,7 +726,7 @@ impl View {
 
     fn reload(&mut self, cx: &mut Context<Self>) {
         let Some(dev) = &mut self.dev else { return };
-        match load_dir(&dev.dir, self.page.bridge.clone()) {
+        match load_dir(&dev.dir, None, self.page.bridge.clone()) {
             Ok(page) => {
                 self.page = page;
                 self.reported = 0;
@@ -962,6 +1071,30 @@ impl Render for View {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn bundle_makes_an_app_that_finds_its_files() {
+        let root = std::env::temp_dir().join(format!("hui-bundle-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("project/dist/assets")).unwrap();
+        std::fs::write(root.join("project/package.json"), r#"{"name": "notes", "version": "2.3.4"}"#).unwrap();
+        std::fs::write(root.join("project/dist/index.html"), "<title>My Notes</title><script src=/assets/a.js></script>").unwrap();
+        std::fs::write(root.join("project/dist/assets/a.js"), "1").unwrap();
+
+        let app = super::bundle(root.join("project/dist"), &root).unwrap();
+        assert_eq!(app, root.join("My Notes.app"));
+        let contents = app.join("Contents");
+        let plist = std::fs::read_to_string(contents.join("Info.plist")).unwrap();
+        for line in ["<key>CFBundleExecutable</key><string>My Notes</string>", "<string>dev.hui.my-notes</string>", "<string>2.3.4</string>"] {
+            assert!(plist.contains(line), "{line} in {plist}");
+        }
+        assert!(contents.join("Resources/app/assets/a.js").is_file());
+        let exe = contents.join("MacOS/My Notes");
+        assert!(exe.is_file());
+        assert_eq!(super::bundled_app(&exe), Some((contents.join("Resources/app"), "dev.hui.my-notes".to_string())));
+        assert_eq!(super::bundled_app(&root.join("project/dist/hui")), None);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     #[test]
     fn pages_invoke_rust_commands_and_receive_emitted_events() {
         let html = r#"<p id="out"></p><script>

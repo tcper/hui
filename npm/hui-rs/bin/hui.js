@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // The `hui` command from npm. It runs the prebuilt binary for this machine, and in a Vite
-// project `hui dev` also keeps `vite build --watch` running so the window reloads on save.
-import { spawn } from "node:child_process";
+// project `hui dev` also keeps `vite build --watch` running so the window reloads on save,
+// and `hui bundle` runs `vite build` before making the app.
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
@@ -42,9 +43,14 @@ function run(command, args) {
 }
 
 const args = process.argv.slice(2);
-const vite = args[0] === "dev" ? viteBin(process.cwd()) : null;
+const vite = ["dev", "bundle"].includes(args[0]) ? viteBin(process.cwd()) : null;
 
-if (!vite) {
+if (vite && args[0] === "bundle") {
+  const outDir = args[1] ?? "dist";
+  const build = spawnSync(process.execPath, [vite, "build", "--outDir", outDir, "--emptyOutDir"], { stdio: "inherit" });
+  if (build.status !== 0) process.exit(build.status ?? 1);
+  run(binary(), ["bundle", outDir, ...args.slice(2)]);
+} else if (!vite) {
   run(binary(), args);
 } else {
   const outDir = args[1] ?? "dist";

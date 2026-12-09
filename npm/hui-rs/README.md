@@ -8,7 +8,7 @@ Run your web front end as a native macOS app. [hui](https://github.com/tcper/hui
 npm i -D hui-rs
 npx hui dev            # vite build --watch + a native window that reloads on save
 npx hui run dist       # run the last build
-npx hui bundle dist    # make MyApp.app (hui 0.6+)
+npx hui bundle         # vite build, then a double-clickable <title>.app
 ```
 
 React, Vue, Svelte and plain TypeScript projects from `npm create vite` run unchanged. Use a hash router or a history router; call APIs with absolute URLs.
