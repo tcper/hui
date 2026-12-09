@@ -1206,7 +1206,47 @@
     async writeText(text) { H.clipboardWrite(String(text)); },
     readText() { return new Promise((resolve) => { const id = ++clipboardId; clipboardReads.set(id, resolve); H.clipboardRead(id); }); },
   };
-  globalThis.navigator = { userAgent: "hui", language: "en-US", languages: ["en-US"], platform: "", onLine: true, hardwareConcurrency: 4, clipboard };
+  const notes = new Map();
+  const permissionWaiters = [];
+  let noteId = 0;
+  class Notification extends Target {
+    static permission = "default";
+    static maxActions = 0;
+    static requestPermission(callback) {
+      return new Promise((resolve) => {
+        permissionWaiters.push((p) => { callback?.(p); resolve(p); });
+        H.notifyPermission();
+      });
+    }
+    constructor(title, opts = {}) {
+      super();
+      Object.assign(this, { title: String(title), body: String(opts.body ?? ""), tag: String(opts.tag ?? ""), icon: opts.icon ?? "", data: opts.data ?? null, silent: !!opts.silent });
+      // A notification with the tag of an earlier one replaces it.
+      this.__id = this.tag ? "tag:" + this.tag : "hui:" + ++noteId;
+      notes.set(this.__id, this);
+      const ok = Notification.permission === "granted";
+      if (ok) H.notify(this.__id, this.title, this.body);
+      setTimeout(() => this.dispatchEvent(new Event(ok ? "show" : "error")), 0);
+    }
+    close() {
+      if (notes.get(this.__id) !== this) return;
+      notes.delete(this.__id);
+      H.notifyClose(this.__id);
+      this.dispatchEvent(new Event("close"));
+    }
+  }
+  globalThis.__notification = (id, what) => {
+    if (what === "click") return notes.get(id)?.dispatchEvent(new Event("click", { cancelable: true }));
+    Notification.permission = what;
+    for (const resolve of permissionWaiters.splice(0)) resolve(what);
+  };
+  globalThis.Notification = Notification;
+  globalThis.navigator = {
+    userAgent: "hui", language: "en-US", languages: ["en-US"], platform: "", onLine: true, hardwareConcurrency: 4, clipboard,
+    // The Badging API: a count on the dock icon, a dot with no count, nothing for 0.
+    async setAppBadge(n) { H.badge(n === undefined ? "•" : +n ? String(Math.floor(+n)) : null); },
+    async clearAppBadge() { H.badge(null); },
+  };
   globalThis.DataTransfer = DataTransfer;
   globalThis.matchMedia = (query) => ({ matches: false, media: query, onchange: null, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} });
   class NoopObserver { constructor(cb) { this.cb = cb; } observe() {} unobserve() {} disconnect() {} takeRecords() { return []; } }

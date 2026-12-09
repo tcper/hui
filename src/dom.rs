@@ -458,6 +458,26 @@ pub enum Inbound {
     Reply { id: u32, result: Result<String, String> },
     Event { name: String, json: String },
     Socket { id: u32, event: crate::socket::SocketEvent },
+    /// A notification was clicked (`click`), or the user answered a permission request
+    /// (`granted`, `denied`).
+    Notification { id: String, what: &'static str },
+}
+
+fn bind_notifications<'js>(ctx: &Ctx<'js>, bridge: &Rc<Bridge>) -> rquickjs::Result<()> {
+    use crate::notify;
+    let host: Object = ctx.globals().get("__host")?;
+    let b = bridge.clone();
+    host.set("notify", Function::new(ctx.clone(), move |id: String, title: String, body: String| {
+        notify::connect(b.tx.clone(), b.bell.clone());
+        notify::post(&id, &title, &body);
+    })?)?;
+    host.set("notifyClose", Function::new(ctx.clone(), |id: String| notify::close(&id))?)?;
+    let b = bridge.clone();
+    host.set("notifyPermission", Function::new(ctx.clone(), move || {
+        notify::connect(b.tx.clone(), b.bell.clone());
+        notify::request_permission();
+    })?)?;
+    host.set("badge", Function::new(ctx.clone(), notify::set_badge)?)
 }
 
 /// What text fields and `navigator.clipboard` ask of the system clipboard. Only the window
@@ -835,7 +855,8 @@ impl Page {
             bind_files(&ctx, &pick_files, &picked)?;
             bind_bridge(&ctx, &bridge)?;
             bind_conns(&ctx, &bridge, &conns)?;
-            bind_clipboard(&ctx, &shell)
+            bind_clipboard(&ctx, &shell)?;
+            bind_notifications(&ctx, &bridge)
         })
         .map_err(|e| e.to_string())?;
         let mut page = Page { doc, errors: vec![], title, timers, fetch_rx, fetches, conns, open_select, pick_files, picked, bridge, files: files.clone(), shell, unhandled, js, _rt: rt };
@@ -1021,6 +1042,7 @@ impl Page {
                 }
                 Inbound::Event { name, json } => self.call("__emit", (name, json)),
                 Inbound::Socket { id, event } => self.socket_event(id, event),
+                Inbound::Notification { id, what } => self.call("__notification", (id, what)),
             }
         }
         while let Ok(done) = self.fetch_rx.try_recv() {
@@ -1668,6 +1690,33 @@ mod tests {
         assert_eq!(js(&page, "log.join(' | ')"), "over Files 0 | drop notes.txt 12 dropped text");
         assert!(page.errors.is_empty(), "{:?}", page.errors);
         fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn notifications_ask_permission_post_replace_by_tag_and_report_clicks() {
+        let html = r#"<script>
+            window.log = [];
+            new Notification("too early").onerror = () => log.push("error before permission");
+            Notification.requestPermission().then((p) => {
+                log.push("permission " + p + " " + Notification.permission);
+                const a = new Notification("Ana", { body: "hi", tag: "dm" });
+                const b = new Notification("Ana", { body: "hi again", tag: "dm" });
+                b.onshow = () => log.push("shown");
+                b.onclick = () => log.push("clicked " + b.body);
+                navigator.setAppBadge(3);
+            });
+        </script>"#;
+        let mut page = Page::load(html, Files::Embedded(vec![]), "hui-test-notify").unwrap();
+        run_until(&mut page, "log.includes('shown')");
+        let posted = crate::notify::POSTED.with(|p| p.borrow().clone());
+        assert_eq!(posted, [("tag:dm".into(), "Ana".into(), "hi".into()), ("tag:dm".into(), "Ana".into(), "hi again".into())]);
+        assert_eq!(crate::notify::BADGE.with(|b| b.borrow().clone()).as_deref(), Some("3"));
+        page.bridge.tx.send(Inbound::Notification { id: "tag:dm".into(), what: "click" }).unwrap();
+        page.tick();
+        assert_eq!(js(&page, "log.join(' | ')"), "permission granted granted | error before permission | shown | clicked hi again");
+        page.eval("clear", "navigator.setAppBadge(0)");
+        assert_eq!(crate::notify::BADGE.with(|b| b.borrow().clone()), None);
+        assert!(page.errors.is_empty(), "{:?}", page.errors);
     }
 
     fn run_until(page: &mut Page, expr: &str) {

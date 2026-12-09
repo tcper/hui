@@ -93,6 +93,7 @@
 //! | Scrolling | `scrollTop`, `scrollLeft`, `scrollHeight`, `scrollWidth`, `scrollTo`, `scrollBy`, `scrollIntoView`, `window.scrollY`, `scroll` events |
 //! | Network | `fetch`, `WebSocket`, `EventSource` |
 //! | Clipboard and files | `navigator.clipboard.readText`/`writeText`, `paste` events with `clipboardData` (text and images), dropped files in `dataTransfer.files`, `<input type="file">` |
+//! | System | `Notification`, `navigator.setAppBadge`/`clearAppBadge`, `hui.invoke` |
 //! | Events | `addEventListener` with `capture` and `once`, `removeEventListener`, `dispatchEvent`, `preventDefault`, `stopPropagation`, inline `on*` attributes |
 //!
 //! Events follow the DOM order: capture from the document down, the target, then bubbling
@@ -162,6 +163,7 @@
 
 mod dom;
 mod files;
+mod notify;
 mod render;
 mod socket;
 
