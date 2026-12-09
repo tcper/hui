@@ -554,7 +554,132 @@
       }
     }
 
-    // The caret blinks while the composer has focus; any input shows it again.
+    // Applies an edit's result: re-render, place the caret, tell the page.
+    __change({ doc, sel }) {
+      this.__doc = doc;
+      this.__render();
+      this.__goalX = null;
+      this.__select(sel);
+      this.__blink();
+      this.__inputs = (this.__inputs ?? 0) + 1;
+      this.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+
+    __submit() {
+      this.dispatchEvent(new Event("submit", { cancelable: true }));
+    }
+
+    // The caret's rectangle, on its own line at a wrap.
+    __caretRect(pos = this.__sel.focus) {
+      return this.__rangeRects(pos, pos)[0];
+    }
+
+    // Where a key moves the caret: one of "char", "word", "line", "doc" in a direction.
+    __moved(pos, dir, unit) {
+      const doc = this.__doc;
+      const text = blockText(doc[pos.b]);
+      if (unit === "doc") return dir < 0 ? { b: 0, o: 0 } : { b: doc.length - 1, o: blockLen(doc[doc.length - 1]) };
+      if (unit === "line") {
+        const r = this.__caretRect(pos);
+        const block = this.__blocks[pos.b].getBoundingClientRect();
+        if (!r) return pos;
+        const hit = this.__hitAt(dir < 0 ? block.left + 0.5 : block.right - 0.5, r.top + r.height / 2);
+        return hit && hit.b === pos.b ? hit : { b: pos.b, o: dir < 0 ? 0 : text.length };
+      }
+      if (dir < 0 && pos.o === 0) return pos.b > 0 ? { b: pos.b - 1, o: blockLen(doc[pos.b - 1]) } : pos;
+      if (dir > 0 && pos.o >= text.length) return pos.b + 1 < doc.length ? { b: pos.b + 1, o: 0 } : pos;
+      if (unit === "word") return { b: pos.b, o: dir < 0 ? wordStart(text, pos.o) : wordEnd(text, pos.o) };
+      return { b: pos.b, o: dir < 0 ? graphemeStart(text, pos.o) : graphemeEnd(text, pos.o) };
+    }
+
+    // Up and Down: the same x on the line above or below, or the start or end.
+    __vertical(pos, dir) {
+      const r = this.__caretRect(pos);
+      if (!r) return pos;
+      this.__goalX ??= r.left;
+      const y = dir < 0 ? r.top - r.height / 2 : r.bottom + r.height / 2;
+      const host = this.getBoundingClientRect();
+      const blocks = this.__blocks;
+      const first = blocks[0].getBoundingClientRect(), last = blocks[blocks.length - 1].getBoundingClientRect();
+      if (y < first.top) return this.__moved(pos, -1, "doc");
+      if (y > last.bottom) return this.__moved(pos, 1, "doc");
+      return this.__posAt(Math.max(this.__goalX, host.left + 1), y) ?? pos;
+    }
+
+    __keydown(e) {
+      if (e.defaultPrevented || this.disabled) return;
+      const doc = this.__doc, sel = this.__sel, focus = sel.focus;
+      const block = doc[focus.b];
+      const meta = e.metaKey || e.ctrlKey;
+      const handled = () => e.preventDefault();
+      const select = (to, extend) => {
+        const goal = this.__goalX;
+        this.__select(extend ? { anchor: sel.anchor, focus: to } : at(to));
+        this.__goalX = goal;
+        this.__blink();
+        handled();
+      };
+      const unit = meta ? "line" : e.altKey ? "word" : "char";
+      switch (e.key) {
+        case "ArrowLeft":
+        case "ArrowRight": {
+          const dir = e.key === "ArrowLeft" ? -1 : 1;
+          this.__goalX = null;
+          if (!e.shiftKey && !collapsed(sel) && unit === "char") return select(order(sel)[dir < 0 ? 0 : 1], false);
+          return select(this.__moved(focus, dir, unit), e.shiftKey);
+        }
+        case "ArrowUp":
+        case "ArrowDown": {
+          const dir = e.key === "ArrowUp" ? -1 : 1;
+          return select(meta ? this.__moved(focus, dir, "doc") : this.__vertical(focus, dir), e.shiftKey);
+        }
+        case "Home":
+        case "End":
+          this.__goalX = null;
+          return select(this.__moved(focus, e.key === "Home" ? -1 : 1, "line"), e.shiftKey);
+        case "Backspace":
+        case "Delete": {
+          handled();
+          if (meta && collapsed(sel)) {
+            const to = this.__moved(focus, e.key === "Backspace" ? -1 : 1, "line");
+            return this.__change(deleteRange(doc, { anchor: focus, focus: to }));
+          }
+          const word = e.altKey ? "word" : "char";
+          return this.__change(e.key === "Backspace" ? deleteBackward(doc, sel, word) : deleteForward(doc, sel, word));
+        }
+        case "Enter": {
+          handled();
+          if (meta) return this.__submit();
+          if (e.shiftKey) {
+            // Shift+Enter on an empty last line of a quote leaves the quote.
+            const text = blockText(block);
+            if (block.type === "quote" && collapsed(sel) && focus.o === text.length && text.endsWith("\n")) {
+              const trimmed = deleteRange(doc, { anchor: { b: focus.b, o: focus.o - 1 }, focus });
+              const d = trimmed.doc.slice();
+              d.splice(focus.b + 1, 0, { type: "paragraph", content: [] });
+              return this.__change({ doc: d, sel: at({ b: focus.b + 1, o: 0 }) });
+            }
+            return this.__change(insertLineBreak(doc, sel));
+          }
+          if (isList(block.type) || block.type === "code") return this.__change(splitBlock(doc, sel));
+          return this.__submit();
+        }
+        case "Tab":
+          if (!isList(block.type)) return;
+          handled();
+          return this.__change(indent(doc, sel, e.shiftKey ? -1 : 1));
+      }
+      if (meta && e.key === "a") {
+        handled();
+        const last = doc.length - 1;
+        this.__goalX = null;
+        return this.__select({ anchor: { b: 0, o: 0 }, focus: { b: last, o: blockLen(doc[last]) } });
+      }
+      if (!meta && e.__typed && e.key) {
+        handled();
+        return this.__change(insertText(doc, sel, e.key, this.__pending));
+      }
+    }
     __blink() {
       clearTimeout(this.__blinkTimer);
       this.__caretOn = true;
@@ -569,6 +694,10 @@
     }
 
     __listen() {
+      // After the page's own keydown listeners on the composer, which may take a key first.
+      document.addEventListener("keydown", (e) => {
+        if (e.target === this) this.__keydown(e);
+      });
       this.addEventListener("focus", () => this.__blink());
       this.addEventListener("blur", () => { clearTimeout(this.__blinkTimer); this.__draw(); });
       let lastDown = 0, lastX = 0, lastY = 0, clicks = 0, dragging = false;

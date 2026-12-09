@@ -797,6 +797,9 @@ impl View {
     }
 
     fn editing_text(&self) -> bool {
+        if self.page.focused_is_composer() {
+            return true;
+        }
         let doc = self.page.doc.borrow();
         doc.get_focussed_node_id()
             .and_then(|id| doc.get_node(id))
@@ -807,6 +810,12 @@ impl View {
     fn caret_bounds(&self) -> Option<Bounds<Pixels>> {
         let doc = self.page.doc.borrow();
         let id = doc.get_focussed_node_id()?;
+        if self.page.focused_is_composer() {
+            // The composer draws its own caret as an element.
+            let caret = doc.query_selector_in(id, ".hc-caret").ok().flatten()?;
+            let r = doc.get_client_bounding_rect(caret)?;
+            return Some(Bounds::new(point(px(r.x as f32), px(r.y as f32)), size(px(1.0), px((r.height as f32).max(1.0)))));
+        }
         let node = doc.get_node(id)?;
         let input = node.element_data()?.text_input_data()?;
         let rect = doc.get_client_bounding_rect(id)?;

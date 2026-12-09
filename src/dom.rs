@@ -439,6 +439,8 @@ fn event_detail<'js>(ctx: &Ctx<'js>, data: &DomEventData) -> rquickjs::Result<Ob
         }
         DomEventData::KeyDown(k) | DomEventData::KeyUp(k) | DomEventData::KeyPress(k) => {
             o.set("key", k.key.to_string())?;
+            // Whether the key types text (not a named key like Enter); not a standard field.
+            o.set("__typed", matches!(k.key, keyboard_types::Key::Character(_)))?;
             o.set("code", k.code.to_string())?;
             o.set("repeat", k.is_auto_repeating)?;
             o.set("shiftKey", k.modifiers.shift())?;
@@ -1088,6 +1090,16 @@ impl Page {
     #[cfg(test)]
     pub fn eval_string(&self, expr: &str) -> String {
         self.js.with(|ctx| ctx.eval::<rquickjs::Coerced<String>, _>(expr).map(|s| s.0).unwrap_or_else(|e| format!("error: {e}")))
+    }
+
+    /// Whether a `<hui-composer>` has focus: the window then sends it typing and input
+    /// methods as it does for text fields.
+    pub fn focused_is_composer(&self) -> bool {
+        let doc = self.doc.borrow();
+        doc.get_focussed_node_id()
+            .and_then(|id| doc.get_node(id))
+            .and_then(|n| n.element_data())
+            .is_some_and(|e| &*e.name.local == "hui-composer")
     }
 
     /// Answers a `navigator.clipboard.readText()` call.

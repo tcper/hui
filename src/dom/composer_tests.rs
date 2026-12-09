@@ -328,3 +328,195 @@ fn the_caret_scrolls_into_view_in_a_composer_at_max_height() {
     assert!(hc(&page, "c.scrollTop").as_f64().unwrap() > 0.0);
     assert_eq!(hc(&page, "(() => { const k = c.querySelector('.hc-caret').getBoundingClientRect(), r = c.getBoundingClientRect(); return k.top >= r.top && k.bottom <= r.bottom; })()"), json!(true));
 }
+
+fn press(page: &mut Page, key: keyboard_types::Key, mods: keyboard_types::Modifiers) {
+    use blitz_traits::events::{BlitzKeyEvent, KeyState};
+    let text = match &key {
+        keyboard_types::Key::Character(c) if !mods.intersects(keyboard_types::Modifiers::META | keyboard_types::Modifiers::CONTROL) => Some(c.clone()),
+        _ => None,
+    };
+    for state in [KeyState::Pressed, KeyState::Released] {
+        let ev = BlitzKeyEvent {
+            key: key.clone(),
+            code: keyboard_types::Code::Unidentified,
+            modifiers: mods,
+            location: keyboard_types::Location::Standard,
+            is_auto_repeating: false,
+            is_composing: false,
+            state,
+            text: text.clone().map(Into::into),
+        };
+        page.handle(if state == KeyState::Pressed { UiEvent::KeyDown(ev) } else { UiEvent::KeyUp(ev) });
+    }
+    page.resolve();
+}
+
+fn named(page: &mut Page, key: keyboard_types::NamedKey, mods: keyboard_types::Modifiers) {
+    press(page, keyboard_types::Key::Named(key), mods);
+}
+
+fn type_text(page: &mut Page, text: &str) {
+    for c in text.chars() {
+        press(page, keyboard_types::Key::Character(c.to_string()), keyboard_types::Modifiers::empty());
+    }
+}
+
+/// A focused composer holding `value`, with the caret at block `b`, offset `o`.
+fn focused(value: &str, b: u32, o: u32) -> Page {
+    let mut page = composer_page("");
+    page.eval("set", &format!("c.value = {value}; c.focus(); c.__select({{anchor:{{b:{b},o:{o}}},focus:{{b:{b},o:{o}}}}});"));
+    page.resolve();
+    page
+}
+
+use keyboard_types::{Modifiers as M, NamedKey as K};
+
+#[test]
+fn typing_inserts_text_at_the_caret() {
+    let mut page = focused("'hd'", 0, 1);
+    type_text(&mut page, "éllo worl");
+    assert_eq!(hc(&page, "c.text"), json!("héllo world"));
+    assert_eq!(sel(&page), json!([[0, 10], [0, 10]]));
+    assert_eq!(hc(&page, "c.__inputs"), json!(9), "one input event per keystroke");
+}
+
+#[test]
+fn enter_submits_in_a_paragraph_and_the_app_can_cancel_it() {
+    let mut page = focused("'hi'", 0, 2);
+    page.eval("listen", "window.sent = []; c.addEventListener('submit', (e) => { sent.push(c.text); if (sent.length === 2) e.preventDefault(); });");
+    named(&mut page, K::Enter, M::empty());
+    assert_eq!(hc(&page, "[sent, c.text]"), json!([["hi"], "hi"]), "Enter submits and leaves the content to the app");
+    named(&mut page, K::Enter, M::empty());
+    assert_eq!(hc(&page, "[sent.length, c.value.length]"), json!([2, 1]), "a cancelled submit does nothing else");
+}
+
+#[test]
+fn enter_in_lists_and_code_blocks_and_cmd_enter_anywhere() {
+    let mut page = focused("[{type:'bullet',indent:0,content:[{text:'a'}]}]", 0, 1);
+    page.eval("listen", "window.sent = 0; c.addEventListener('submit', () => sent++);");
+    named(&mut page, K::Enter, M::empty());
+    assert_eq!(hc(&page, "c.value.map((b) => b.type)"), json!(["bullet", "bullet"]), "a new item");
+    named(&mut page, K::Enter, M::empty());
+    assert_eq!(hc(&page, "c.value.map((b) => b.type)"), json!(["bullet", "paragraph"]), "Enter on an empty item ends the list");
+    named(&mut page, K::Enter, M::META);
+    assert_eq!(hc(&page, "sent"), json!(1), "Cmd+Enter submits");
+    let mut code = focused("[{type:'code',text:'x'}]", 0, 1);
+    named(&mut code, K::Enter, M::empty());
+    assert_eq!(hc(&code, "c.value"), json!([{ "type": "code", "text": "x\n" }]));
+    named(&mut code, K::Enter, M::META);
+    assert_eq!(hc(&code, "c.value[0].text"), json!("x\n"), "Cmd+Enter in code submits instead of adding a line");
+}
+
+#[test]
+fn shift_enter_adds_a_line_and_leaves_a_quote_from_an_empty_last_line() {
+    let mut page = focused("'ab'", 0, 1);
+    named(&mut page, K::Enter, M::SHIFT);
+    assert_eq!(hc(&page, "c.text"), json!("a\nb"));
+    let mut quote = focused("[{type:'quote',content:[{text:'q'}]}]", 0, 1);
+    named(&mut quote, K::Enter, M::SHIFT);
+    named(&mut quote, K::Enter, M::SHIFT);
+    assert_eq!(hc(&quote, "c.value"), json!([{ "type": "quote", "content": [{ "text": "q" }] }, p(json!([]))]));
+    assert_eq!(sel(&quote), json!([[1, 0], [1, 0]]));
+}
+
+#[test]
+fn backspace_at_a_list_start_unwraps_then_joins() {
+    let mut page = focused("[{type:'paragraph',content:[{text:'a'}]},{type:'bullet',indent:0,content:[{text:'b'}]}]", 1, 0);
+    named(&mut page, K::Backspace, M::empty());
+    assert_eq!(hc(&page, "c.value.map((b) => b.type)"), json!(["paragraph", "paragraph"]));
+    named(&mut page, K::Backspace, M::empty());
+    assert_eq!(hc(&page, "c.value"), json!([p(json!([{ "text": "ab" }]))]));
+    named(&mut page, K::Backspace, M::ALT);
+    assert_eq!(hc(&page, "c.text"), json!("b"), "Option+Backspace deletes a word");
+}
+
+#[test]
+fn tab_indents_list_items_and_otherwise_moves_focus() {
+    let mut page = focused("[{type:'bullet',indent:0,content:[{text:'a'}]}]", 0, 1);
+    named(&mut page, K::Tab, M::empty());
+    named(&mut page, K::Tab, M::empty());
+    assert_eq!(hc(&page, "c.value[0].indent"), json!(2));
+    named(&mut page, K::Tab, M::SHIFT);
+    assert_eq!(hc(&page, "c.value[0].indent"), json!(1));
+    let mut para = composer_page("");
+    para.eval("add", "document.body.append(Object.assign(document.createElement('input'), { id: 'next' })); c.focus();");
+    para.resolve();
+    named(&mut para, K::Tab, M::empty());
+    assert_eq!(hc(&para, "document.activeElement.id"), json!("next"));
+}
+
+#[test]
+fn option_and_cmd_arrows_move_by_word_and_line_and_shift_extends() {
+    let mut page = focused("'one two three'", 0, 13);
+    named(&mut page, K::ArrowLeft, M::ALT);
+    assert_eq!(sel(&page), json!([[0, 8], [0, 8]]));
+    named(&mut page, K::ArrowLeft, M::ALT | M::SHIFT);
+    assert_eq!(sel(&page), json!([[0, 8], [0, 4]]));
+    named(&mut page, K::ArrowRight, M::empty());
+    assert_eq!(sel(&page), json!([[0, 8], [0, 8]]), "an arrow collapses a selection to its end");
+    named(&mut page, K::ArrowLeft, M::META);
+    assert_eq!(sel(&page), json!([[0, 0], [0, 0]]));
+    named(&mut page, K::ArrowRight, M::META | M::SHIFT);
+    assert_eq!(hc(&page, "c.__selectedText()"), json!("one two three"));
+    named(&mut page, K::ArrowDown, M::META);
+    named(&mut page, K::ArrowLeft, M::empty());
+    assert_eq!(sel(&page), json!([[0, 12], [0, 12]]));
+    press(&mut page, keyboard_types::Key::Character("a".into()), M::META);
+    assert_eq!(hc(&page, "c.__selectedText()"), json!("one two three"), "Cmd+A");
+}
+
+#[test]
+fn up_and_down_move_by_visual_line_keeping_the_column() {
+    let mut page = composer_page(r#"style="width: 200px""#);
+    page.eval("set", "c.value = [{type:'paragraph',content:[{text:'abcdefghij '.repeat(8)}]},{type:'paragraph',content:[{text:'last'}]}]; c.scrollTop = 0; c.focus();");
+    page.resolve();
+    let (x, y) = point(&page, 0, 3);
+    click(&mut page, x + 0.5, y, false);
+    named(&mut page, K::ArrowDown, M::empty());
+    let caret = |page: &Page| hc(page, "(() => { const k = c.querySelector('.hc-caret').getBoundingClientRect(); return [k.x, k.y]; })()");
+    let down = caret(&page);
+    assert!((down[0].as_f64().unwrap() as f32 - x).abs() < 5.0, "{down} keeps x {x}");
+    assert!(down[1].as_f64().unwrap() as f32 > y, "moved down");
+    named(&mut page, K::ArrowUp, M::empty());
+    assert_eq!(sel(&page), json!([[0, 3], [0, 3]]), "back to the same column");
+    named(&mut page, K::ArrowUp, M::empty());
+    assert_eq!(sel(&page), json!([[0, 0], [0, 0]]), "Up on the first line goes to the start");
+    named(&mut page, K::ArrowDown, M::META);
+    assert_eq!(sel(&page), json!([[1, 4], [1, 4]]), "Cmd+Down goes to the end");
+}
+
+#[test]
+fn emoji_are_one_character_for_arrows_and_deletion() {
+    for emoji in ["👍🏽", "👨‍👩‍👧", "🇯🇵"] {
+        let mut page = focused(&format!("'a{emoji}b'"), 0, 1);
+        named(&mut page, K::ArrowRight, M::empty());
+        let after = hc(&page, &format!("'a{emoji}'.length"));
+        assert_eq!(sel(&page), json!([[0, after], [0, after]]), "{emoji}");
+        named(&mut page, K::Backspace, M::empty());
+        assert_eq!(hc(&page, "c.text"), json!("ab"), "{emoji}");
+        let mut forward = focused(&format!("'a{emoji}b'"), 0, 1);
+        named(&mut forward, K::Delete, M::empty());
+        assert_eq!(hc(&forward, "c.text"), json!("ab"), "{emoji}");
+    }
+}
+
+#[test]
+fn a_disabled_composer_ignores_typing_and_clicks() {
+    let mut page = focused("'x'", 0, 1);
+    page.eval("disable", "c.disabled = true;");
+    type_text(&mut page, "yz");
+    named(&mut page, K::Backspace, M::empty());
+    assert_eq!(hc(&page, "c.text"), json!("x"));
+    page.eval("blur", "c.blur();");
+    let (x, y) = point(&page, 0, 0);
+    click(&mut page, x, y, false);
+    assert_eq!(hc(&page, "document.activeElement === c"), json!(false));
+}
+
+#[test]
+fn a_focused_composer_counts_as_a_text_field_for_the_window() {
+    let mut page = focused("'x'", 0, 1);
+    assert!(page.focused_is_composer());
+    page.eval("blur", "c.blur();");
+    assert!(!page.focused_is_composer());
+}
