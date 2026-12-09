@@ -8,6 +8,7 @@ pub const BASE_URL: &str = "hui://app/";
 pub enum Files {
     Dir(PathBuf),
     Embedded(Vec<(String, String)>),
+    Static(&'static include_dir::Dir<'static>),
 }
 
 impl Files {
@@ -24,6 +25,10 @@ impl Files {
                 .find(|(name, _)| normalize("", name) == path)
                 .map(|(_, code)| code.clone().into_bytes())
                 .ok_or_else(|| format!("{path}: not embedded; add it with App::file")),
+            Files::Static(dir) => dir
+                .get_file(&path)
+                .map(|f| f.contents().to_vec())
+                .ok_or_else(|| format!("{path}: not in the embedded folder")),
         }
     }
 }

@@ -179,6 +179,16 @@ await hui.invoke("work", 20);
 
 Pages can call only the commands you register. `cargo run --example native` runs a complete example.
 
+For a front-end project, compile its whole build into the binary with [`include_dir`](https://docs.rs/include_dir), hashed file names and images included:
+
+```rust
+static UI: include_dir::Dir = include_dir::include_dir!("$CARGO_MANIFEST_DIR/dist");
+
+fn main() {
+    hui::App::embed(&UI).command("greet", |name: String| format!("Hello, {name}!")).run();
+}
+```
+
 ## Use as a library
 
 Add hui to your own Rust app and ship **one binary with the UI built in**:
@@ -269,6 +279,8 @@ Issues and pull requests are welcome.
 
 - `hui bundle <dir>` makes a macOS app (`<title>.app`) from a built front end, with no Rust toolchain needed. Its `localStorage` is kept per bundle identifier (`App::storage_key`).
 - History routing: `location.pathname` starts at `/`, `pushState`/`back`/`forward` restore the right URL, and in-app links navigate with `popstate`, so `BrowserRouter`-style routers work. `http(s)` and `mailto` links open in the system browser.
+- `App::embed` runs a whole folder compiled into the binary (`include_dir`), so a Rust app can ship a front end's `dist` and its commands as one file.
+- CI runs the tests and the front-end path (a fresh Vite React app → `npm i -D hui-rs` → `npx hui dev` → `npx hui bundle`) on every push.
 - An npm package, `hui-rs`, for front-end projects: `npx hui dev` runs `vite build --watch` with a window that reloads, `import { invoke, on } from "hui-rs"` is typed, and npm installs only the binary for your Mac.
 - The official Vite templates for React, Vue, Svelte and TypeScript run unchanged (`examples/vite`), tested by clicking through each.
 - SVG images are drawn: `<img src="x.svg">`, inline `<svg>`, `data:` SVGs, and sprite icons (`<use href="icons.svg#name">`).

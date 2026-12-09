@@ -215,7 +215,23 @@ The original plan for this phase:
 - CSS transitions and animations.
 - `hui dev` with hot reload, a console panel and an element inspector.
 
-## Phase 6: front-end projects
+## Phase 6: front-end projects — done
+
+Result: a fresh `npm create vite` React app goes `npm i -D hui-rs` → `npx hui dev` →
+`npx hui bundle` → a signed `.app`, and CI checks that path on every push. The React, Vue,
+Svelte and vanilla TypeScript templates run unchanged (`examples/vite`), and React Router's
+`BrowserRouter` works.
+
+What it took, beyond the plan below: SVG images and sprite icons (`resvg`), letter-spacing,
+CSS border triangles, Menlo for `monospace`, `innerHTML` (no fragment parser was installed),
+real `DocumentFragment` nodes, `template.content`, `importNode`, `CSS.escape`, percent-encoded
+`data:` URLs, and reports for unhandled promise rejections.
+
+Not done: CSS 3D transforms (the templates' tilted hero logos stay flat), Vite's dev server
+with hot module replacement, and npm publishing from CI until the repository has an
+`NPM_TOKEN` secret (`npm/publish.sh` does it by hand).
+
+The plan:
 
 Goal: a developer with a Vite project (React, Vue, Svelte or plain TypeScript) adds hui in a
 minute, develops with a live window, and ships a Mac app, without touching Rust.

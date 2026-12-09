@@ -393,6 +393,7 @@ pub struct App {
 
 enum Source {
     Embedded { html: String, files: Vec<(String, String)> },
+    Static(&'static include_dir::Dir<'static>),
     Dir(PathBuf),
 }
 
@@ -473,6 +474,21 @@ impl App {
         App::with(Source::Embedded { html: index_html.into(), files: vec![] })
     }
 
+    /// Creates an app from a whole folder compiled into the binary, such as a front end's
+    /// `dist`, with its `index.html`, scripts, styles and images. Embed the folder with the
+    /// [`include_dir`](https://docs.rs/include_dir) crate:
+    ///
+    /// ```ignore
+    /// static UI: include_dir::Dir = include_dir::include_dir!("$CARGO_MANIFEST_DIR/dist");
+    ///
+    /// fn main() {
+    ///     hui::App::embed(&UI).command("greet", |name: String| format!("Hello, {name}!")).run();
+    /// }
+    /// ```
+    pub fn embed(dir: &'static include_dir::Dir<'static>) -> Self {
+        App::with(Source::Static(dir))
+    }
+
     /// Creates an app from a project folder with an `index.html`, read when the app starts.
     pub fn dir(dir: impl AsRef<Path>) -> Self {
         App::with(Source::Dir(dir.as_ref().to_path_buf()))
@@ -550,6 +566,11 @@ impl App {
                 (Page::load_with(&html, Files::Embedded(files), key, bridge), None)
             }
             Source::Dir(dir) => (load_dir(&dir, self.storage.as_deref(), bridge), self.dev.then_some(dir)),
+            Source::Static(dir) => {
+                let files = Files::Static(dir);
+                let key = self.storage.as_deref().unwrap_or("embedded");
+                (files.read("index.html").and_then(|html| Page::load_with(&html, files, key, bridge)), None)
+            }
         }
     }
 
@@ -1071,6 +1092,20 @@ impl Render for View {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_embedded_vite_build_runs_with_its_assets() {
+        static UI: include_dir::Dir = include_dir::include_dir!("$CARGO_MANIFEST_DIR/examples/vite/vanilla/dist");
+        let mut page = super::App::embed(&UI).page().0.unwrap();
+        page.settle(50);
+        let doc = page.doc.borrow();
+        let counter = doc.query_selector(".counter").unwrap().unwrap();
+        assert_eq!(doc.get_node(counter).unwrap().text_content().trim(), "Count is 0");
+        let images = doc.query_selector_all("img").unwrap();
+        assert!(!images.is_empty());
+        assert!(images.iter().all(|&img| doc.get_node(img).unwrap().element_data().unwrap().image_data().is_some()));
+        assert!(page.errors.is_empty(), "{:?}", page.errors);
+    }
+
     #[test]
     fn bundle_makes_an_app_that_finds_its_files() {
         let root = std::env::temp_dir().join(format!("hui-bundle-{}", std::process::id()));

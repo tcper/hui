@@ -36,6 +36,7 @@ keyboard-types = "0.8"
 rquickjs = { version = "0.15", features = ["loader"] }
 ureq = "3"
 futures = "0.3"
+include_dir = "0.7"
 resvg = { version = "0.50", default-features = false }
 serde = "1"
 serde_json = "1"

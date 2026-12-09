@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked
+
+  # Phase 6's exit check: a fresh Vite React app goes npm i -D hui-rs -> npx hui dev ->
+  # npx hui bundle -> a valid .app, using this commit's hui and npm package.
+  frontend:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: cargo build --locked
+      - name: Create a Vite React app and add hui-rs
+        run: |
+          npm create -y vite@latest app -- --template react-ts --no-interactive
+          cd app
+          npm install
+          npm install -D ../npm/hui-rs
+      - name: npx hui bundle makes a signed app
+        working-directory: app
+        env:
+          HUI_BINARY: ${{ github.workspace }}/target/debug/hui
+        run: |
+          npx hui bundle
+          app=$(ls -d *.app)
+          plutil -lint "$app/Contents/Info.plist"
+          codesign --verify --deep --strict "$app"
+          test -x "$app/Contents/MacOS/$(basename "$app" .app)"
+          test -f "$app/Contents/Resources/app/index.html"
+      - name: npx hui dev builds, then opens the window on dist
+        working-directory: app
+        timeout-minutes: 5
+        run: |
+          printf '#!/bin/sh\necho "$*" > calls.log\ntest -f "$2/index.html"\n' > fake-hui.sh
+          chmod +x fake-hui.sh
+          rm -rf dist
+          HUI_BINARY=$PWD/fake-hui.sh npx hui dev
+          grep -qx "dev dist" calls.log
