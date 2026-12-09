@@ -140,6 +140,32 @@ document.getElementById("inc").addEventListener("click", () => {
 
 `<title>` becomes the window title. Scripts run in order, both `<script src="...">` and inline `<script>` blocks.
 
+## Call Rust from JavaScript
+
+Register Rust functions, then call them from the page. Each call runs on its own thread, and arguments and results travel as JSON:
+
+```rust
+let app = hui::App::new(include_str!("ui/index.html")).file("main.js", include_str!("ui/main.js"));
+let events = app.emitter();
+app.command("greet", |name: String| format!("Hello, {name}!"))
+    .command("read", |path: String| std::fs::read_to_string(path))   // an Err rejects the promise
+    .command("work", move |steps: u32| {
+        for done in 1..=steps {
+            events.emit("progress", (done, steps));   // Rust → JS, from any thread
+        }
+        "done"
+    })
+    .run();
+```
+
+```js
+const text = await hui.invoke("greet", "Ada");             // "Hello, Ada!"
+hui.on("progress", ([done, of]) => (bar.style.width = `${(done / of) * 100}%`));
+await hui.invoke("work", 20);
+```
+
+Pages can call only the commands you register. `cargo run --example native` runs a complete example.
+
 ## Use as a library
 
 Add hui to your own Rust app and ship **one binary with the UI built in**:
@@ -199,6 +225,7 @@ examples/
 ├── login/          A form with every common control, also used as a test
 ├── todo/           A todo app, also used as a test
 ├── frameworks/     The same todo app in Preact, Vue and React, also used as a test
+├── native/         A Rust app whose page calls Rust commands (`cargo run --example native`)
 └── showcase/       A CSS layout showcase
 ```
 
@@ -227,6 +254,9 @@ Issues and pull requests are welcome.
 
 ### Unreleased
 
+- Call Rust from JavaScript: `App::command` and `hui.invoke`, and events back with `App::emitter` and `hui.on`. `App::dir` and `App::dev` build folder apps the same way. See `examples/native`.
+- `innerHTML` and `insertAdjacentHTML` now work. They did nothing before, because Blitz had no HTML parser for fragments. `outerHTML` writes valid HTML.
+- Unhandled promise rejections, such as an error in an `async` listener or after a module's top-level `await`, are now reported in the error bar and the terminal.
 - Prebuilt `hui` binaries for macOS (Apple silicon and Intel) on each GitHub Release, with the examples. `cargo binstall hui-rs` uses them.
 
 ### 0.4.0

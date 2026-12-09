@@ -117,6 +117,35 @@
 //! The browser builds of Preact, Vue 3 and React 18 run unchanged: see `examples/frameworks`
 //! in the repository.
 //!
+//! # Calling Rust from JavaScript
+//!
+//! Register Rust functions with [`App::command`], and call them from the page with
+//! `hui.invoke`. Send events the other way with an [`Emitter`] and `hui.on`:
+//!
+//! ```no_run
+//! let app = hui::App::dir("ui");
+//! let events = app.emitter();
+//! app.command("greet", |name: String| format!("Hello, {name}!"))
+//!     .command("read", |path: String| std::fs::read_to_string(path))
+//!     .command("work", move |steps: u32| {
+//!         for done in 1..=steps {
+//!             events.emit("progress", (done, steps));
+//!         }
+//!         "done"
+//!     })
+//!     .run();
+//! ```
+//!
+//! ```js
+//! const text = await hui.invoke("greet", "Ada");          // "Hello, Ada!"
+//! const off = hui.on("progress", ([done, of]) => render(done, of));
+//! try { await hui.invoke("read", "missing.txt"); } catch (e) { e.message }  // the io error
+//! ```
+//!
+//! Arguments and results travel as JSON through serde. Each call runs on its own thread
+//! and the promise settles when it returns, so slow work never blocks the window. See
+//! `examples/native` in the repository: `cargo run --example native`.
+//!
 //! # Platforms
 //!
 //! hui is tested on macOS. GPUI also supports Linux and Windows, but hui has not been tested
@@ -136,7 +165,8 @@ use blitz_traits::events::{
     MouseEventButton, MouseEventButtons,
     PointerCoords, PointerDetails, UiEvent,
 };
-use dom::Page;
+use dom::{Bridge, Page};
+use std::rc::Rc;
 use files::Files;
 use std::time::{Duration, Instant, SystemTime};
 use gpui::{prelude::FluentBuilder, *};
@@ -179,7 +209,7 @@ pub fn create(dir: impl AsRef<Path>) -> Result<(), String> {
 /// hui::run("ui");
 /// ```
 pub fn run(dir: impl AsRef<Path>) {
-    open(load_dir(dir.as_ref()), None);
+    App::dir(dir).run();
 }
 
 /// Opens the app in `dir` like [`run`], and reloads it whenever a file in `dir` changes.
@@ -192,15 +222,14 @@ pub fn run(dir: impl AsRef<Path>) {
 /// hui::dev("ui");
 /// ```
 pub fn dev(dir: impl AsRef<Path>) {
-    let dir = dir.as_ref().to_path_buf();
-    open(load_dir(&dir), Some(dir));
+    App::dir(dir).dev().run();
 }
 
-fn load_dir(dir: &Path) -> Result<Page, String> {
+fn load_dir(dir: &Path, bridge: Rc<Bridge>) -> Result<Page, String> {
     let files = Files::Dir(dir.to_path_buf());
     let html = files.read("index.html")?;
     let key = fs::canonicalize(dir).map(|p| p.display().to_string()).unwrap_or_default();
-    Page::load(&html, files, &key)
+    Page::load_with(&html, files, &key, bridge)
 }
 
 /// The latest modification time of anything under `dir`, skipping hidden folders and build output.
@@ -247,38 +276,178 @@ pub fn screenshot(path: impl AsRef<Path>, width: f32, height: f32) -> Result<ima
     cx.capture_screenshot(window.into()).map_err(|e| e.to_string())
 }
 
-/// An app whose HTML and scripts live in memory, so they can be compiled into the binary.
+/// An app: its page, the Rust commands the page can call, and how it is opened.
 ///
-/// Use it with `include_str!` to ship a single executable with no files next to it.
+/// [`App::new`] keeps the HTML and scripts in memory, so they can be compiled into the
+/// binary with `include_str!`. [`App::dir`] loads a project folder at runtime.
 ///
 /// ```ignore
 /// hui::App::new(include_str!("ui/index.html"))
 ///     .file("main.js", include_str!("ui/main.js"))
+///     .command("greet", |name: String| format!("Hello, {name}!"))
 ///     .run();
 /// ```
 pub struct App {
-    html: String,
-    files: Vec<(String, String)>,
+    source: Source,
+    dev: bool,
+    bridge: Bridge,
+}
+
+enum Source {
+    Embedded { html: String, files: Vec<(String, String)> },
+    Dir(PathBuf),
+}
+
+/// What a command returns to JavaScript.
+///
+/// A plain value (a string, number, bool, `()`, `Vec`, `Option` or `serde_json::Value`)
+/// resolves the `hui.invoke` promise with that value. A `Result` resolves it with the `Ok`
+/// value or rejects it with an `Error` whose message is the `Err`. Return your own
+/// `Serialize` types inside `Ok(...)` or [`Json`].
+pub trait Reply {
+    /// The value as JSON, or the error message.
+    fn into_reply(self) -> Result<String, String>;
+}
+
+fn to_json(value: &impl serde::Serialize) -> Result<String, String> {
+    serde_json::to_string(value).map_err(|e| e.to_string())
+}
+
+impl<T: serde::Serialize, E: std::fmt::Display> Reply for Result<T, E> {
+    fn into_reply(self) -> Result<String, String> {
+        self.map_err(|e| e.to_string()).and_then(|v| to_json(&v))
+    }
+}
+
+macro_rules! plain_reply {
+    ($($t:ty),*) => {
+        $(impl Reply for $t {
+            fn into_reply(self) -> Result<String, String> {
+                to_json(&self)
+            }
+        })*
+    };
+}
+plain_reply!(String, &'static str, bool, char, i8, i16, i32, i64, u8, u16, u32, u64, isize, usize, f32, f64, (), serde_json::Value);
+
+impl<T: serde::Serialize> Reply for Vec<T> {
+    fn into_reply(self) -> Result<String, String> {
+        to_json(&self)
+    }
+}
+
+impl<T: serde::Serialize> Reply for Option<T> {
+    fn into_reply(self) -> Result<String, String> {
+        to_json(&self)
+    }
+}
+
+/// Returns any `Serialize` value from a command: `Json(my_struct)`.
+pub struct Json<T>(pub T);
+
+impl<T: serde::Serialize> Reply for Json<T> {
+    fn into_reply(self) -> Result<String, String> {
+        to_json(&self.0)
+    }
+}
+
+/// Sends events from Rust to the page, from any thread. JavaScript receives them with
+/// `hui.on(name, data => ...)`. Get one with [`App::emitter`]; it is cheap to clone.
+#[derive(Clone)]
+pub struct Emitter {
+    tx: std::sync::mpsc::Sender<dom::Inbound>,
+    bell: Option<futures::channel::mpsc::UnboundedSender<()>>,
+}
+
+impl Emitter {
+    /// Sends `payload`, as JSON, to every `hui.on(event, ...)` listener. Events sent before
+    /// the page has loaded are delivered once it has.
+    pub fn emit(&self, event: &str, payload: impl serde::Serialize) {
+        let json = serde_json::to_string(&payload).unwrap_or_else(|_| "null".into());
+        let _ = self.tx.send(dom::Inbound::Event { name: event.into(), json });
+        dom::ring(&self.bell);
+    }
 }
 
 impl App {
     /// Creates an app from the contents of an `index.html`.
     pub fn new(index_html: impl Into<String>) -> Self {
-        App { html: index_html.into(), files: vec![] }
+        App::with(Source::Embedded { html: index_html.into(), files: vec![] })
     }
 
-    /// Provides the contents for `<script src="path">` in the HTML.
+    /// Creates an app from a project folder with an `index.html`, read when the app starts.
+    pub fn dir(dir: impl AsRef<Path>) -> Self {
+        App::with(Source::Dir(dir.as_ref().to_path_buf()))
+    }
+
+    fn with(source: Source) -> Self {
+        App { source, dev: false, bridge: Bridge::new(true) }
+    }
+
+    /// Provides the contents for `<script src="path">` in the HTML of an [`App::new`] app.
     ///
     /// `path` must match the `src` attribute exactly. A `src` with no matching file
-    /// shows an error in the window.
+    /// shows an error in the window. An [`App::dir`] app reads its files from the folder.
     pub fn file(mut self, path: impl Into<String>, contents: impl Into<String>) -> Self {
-        self.files.push((path.into(), contents.into()));
+        if let Source::Embedded { files, .. } = &mut self.source {
+            files.push((path.into(), contents.into()));
+        }
         self
+    }
+
+    /// Lets the page call `f` as `await hui.invoke(name, ...args)`.
+    ///
+    /// The arguments arrive as JSON and are decoded into `A` with serde: one argument
+    /// decodes as itself, several as a tuple (`|(a, b): (i32, i32)|`), and none as `()`.
+    /// The result goes back as described in [`Reply`]. Each call runs on its own thread, so
+    /// slow work does not freeze the window. Pages can call only the commands you add here.
+    ///
+    /// ```no_run
+    /// hui::App::dir("ui")
+    ///     .command("add", |(a, b): (i64, i64)| a + b)
+    ///     .command("read", |path: String| std::fs::read_to_string(path))
+    ///     .run();
+    /// ```
+    pub fn command<A, R>(mut self, name: impl Into<String>, f: impl Fn(A) -> R + Send + Sync + 'static) -> Self
+    where
+        A: serde::de::DeserializeOwned,
+        R: Reply,
+    {
+        let name = name.into();
+        let label = name.clone();
+        let command: dom::Command = std::sync::Arc::new(move |json: &str| {
+            let args: A = serde_json::from_str(json).map_err(|e| format!("{label}: bad arguments: {e}"))?;
+            f(args).into_reply()
+        });
+        self.bridge.commands.insert(name, command);
+        self
+    }
+
+    /// An [`Emitter`] for sending events to the page. Make it before [`App::run`], then move
+    /// it into a thread or a command.
+    pub fn emitter(&self) -> Emitter {
+        Emitter { tx: self.bridge.tx.clone(), bell: self.bridge.bell.clone() }
+    }
+
+    /// Reloads the page whenever a file in the folder changes, as [`dev`] does. Only an
+    /// [`App::dir`] app has files to watch.
+    pub fn dev(mut self) -> Self {
+        self.dev = true;
+        self
+    }
+
+    fn page(self) -> (Result<Page, String>, Option<PathBuf>) {
+        let bridge = Rc::new(self.bridge);
+        match self.source {
+            Source::Embedded { html, files } => (Page::load_with(&html, Files::Embedded(files), "embedded", bridge), None),
+            Source::Dir(dir) => (load_dir(&dir, bridge), self.dev.then_some(dir)),
+        }
     }
 
     /// Opens the window and runs until it closes.
     pub fn run(self) {
-        open(Page::load(&self.html, Files::Embedded(self.files), "embedded"), None);
+        let (page, dev) = self.page();
+        open(page, dev);
     }
 }
 
@@ -410,6 +579,22 @@ impl View {
     fn new(page: Page, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        if let Some(mut bell) = page.bridge.bell_rx.borrow_mut().take() {
+            cx.spawn(async move |this, cx| {
+                use futures::StreamExt;
+                while bell.next().await.is_some() {
+                    while bell.try_recv().is_ok() {}
+                    let delivered = this.update(cx, |view, cx| {
+                        view.page.tick();
+                        cx.notify();
+                    });
+                    if delivered.is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
         View { page, focus, reported: 0, wake: None, caches: Default::default(), marked: None, dev: None }
     }
 
@@ -432,7 +617,7 @@ impl View {
 
     fn reload(&mut self, cx: &mut Context<Self>) {
         let Some(dev) = &mut self.dev else { return };
-        match load_dir(&dev.dir) {
+        match load_dir(&dev.dir, self.page.bridge.clone()) {
             Ok(page) => {
                 self.page = page;
                 self.reported = 0;
@@ -777,6 +962,54 @@ impl Render for View {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn pages_invoke_rust_commands_and_receive_emitted_events() {
+        let html = r#"<p id="out"></p><script>
+            const log = [];
+            const show = () => (document.getElementById("out").textContent = log.join("|"));
+            hui.on("progress", (d) => { log.push("progress " + d.done + "/" + d.of); show(); });
+            Promise.all([
+              hui.invoke("add", 2, 3),
+              hui.invoke("greet", "Loki"),
+              hui.invoke("user", 7),
+              hui.invoke("fail").catch((e) => "rejected: " + e.message),
+              hui.invoke("missing").catch((e) => e.message),
+              hui.invoke("add", "x").catch(() => "bad arguments"),
+            ]).then((r) => { log.push(...r.map((v) => JSON.stringify(v))); show(); });
+            </script>"#;
+        #[derive(serde::Serialize)]
+        struct User {
+            id: u32,
+            name: &'static str,
+        }
+        let app = super::App::new(html)
+            .command("add", |(a, b): (i64, i64)| a + b)
+            .command("greet", |name: String| format!("Hello, {name}!"))
+            .command("user", |id: u32| super::Json(User { id, name: "Ada" }))
+            .command("fail", |_: ()| Err::<(), _>("disk full"));
+        let events = app.emitter();
+        let mut page = app.page().0.unwrap();
+        page.bridge.bell_rx.borrow_mut().take();
+        let out = |page: &super::Page| {
+            let d = page.doc.borrow();
+            d.get_node(d.get_element_by_id("out").unwrap()).unwrap().text_content()
+        };
+        for _ in 0..200 {
+            page.tick();
+            if !out(&page).is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(
+            out(&page),
+            r#"5|"Hello, Loki!"|{"id":7,"name":"Ada"}|"rejected: disk full"|"unknown command: missing"|"bad arguments""#
+        );
+        std::thread::spawn(move || events.emit("progress", serde_json::json!({ "done": 3, "of": 4 }))).join().unwrap();
+        page.tick();
+        assert!(out(&page).ends_with("|progress 3/4"), "{}", out(&page));
+    }
+
     #[test]
     fn dev_notices_edited_added_and_removed_files_but_not_hidden_ones() {
         let dir = std::env::temp_dir().join(format!("hui-watch-{}", std::process::id()));

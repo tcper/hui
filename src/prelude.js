@@ -210,9 +210,15 @@
     get lastElementChild() { const c = this.children; return c[c.length - 1] ?? null; }
     get nextElementSibling() { let n = this.nextSibling; while (n && n.nodeType !== 1) n = n.nextSibling; return n; }
     get previousElementSibling() { let n = this.previousSibling; while (n && n.nodeType !== 1) n = n.previousSibling; return n; }
-    get innerHTML() { return this.childNodes.map((n) => (n.nodeType === 1 ? n.outerHTML : escape(n.textContent))).join(""); }
+    get innerHTML() {
+      return this.childNodes.map((n) => (n.nodeType === 1 ? n.outerHTML : n.nodeType === 8 ? `<!--${n.data}-->` : escape(n.textContent))).join("");
+    }
     set innerHTML(html) { D.setInnerHTML(this.__id, String(html)); }
-    get outerHTML() { return D.outerHTML(this.__id); }
+    get outerHTML() {
+      const tag = this.localName;
+      const attrs = D.attrNames(this.__id).map((k) => ` ${k}="${D.attr(this.__id, k).replace(/&/g, "&amp;").replace(/"/g, "&quot;")}"`).join("");
+      return VOID.has(tag) ? `<${tag}${attrs}>` : `<${tag}${attrs}>${this.innerHTML}</${tag}>`;
+    }
     get innerText() { return this.textContent; }
     set innerText(v) { this.textContent = v; }
     querySelector(sel) { return wrap(D.qs(this.__id, sel)); }
@@ -311,6 +317,7 @@
     });
   }
 
+  const VOID = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"]);
   const escape = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
   class DocumentFragment {
@@ -851,6 +858,36 @@
     else p.resolve(new Response(body, { status, url, headers }));
   };
   Object.assign(globalThis, { Headers, Response });
+
+  const invokes = new Map();
+  const rustListeners = new Map();
+  let invokeId = 0;
+  globalThis.hui = {
+    invoke(name, ...args) {
+      return new Promise((resolve, reject) => {
+        const id = ++invokeId;
+        invokes.set(id, { resolve, reject });
+        H.invoke(id, String(name), JSON.stringify(args.length > 1 ? args : args[0] ?? null));
+      });
+    },
+    on(name, fn) {
+      if (!rustListeners.has(name)) rustListeners.set(name, new Set());
+      rustListeners.get(name).add(fn);
+      return () => this.off(name, fn);
+    },
+    off(name, fn) { rustListeners.get(name)?.delete(fn); },
+  };
+  globalThis.__invokeDone = (id, ok, payload) => {
+    const p = invokes.get(id);
+    if (!p) return;
+    invokes.delete(id);
+    if (ok) p.resolve(JSON.parse(payload));
+    else p.reject(new Error(payload));
+  };
+  globalThis.__emit = (name, json) => {
+    const data = JSON.parse(json);
+    for (const fn of [...(rustListeners.get(name) ?? [])]) fn(data);
+  };
 
   const b64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
   globalThis.btoa = (s) => {

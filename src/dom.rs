@@ -9,7 +9,7 @@ use crate::files::{BASE_URL, FileProvider, Files, ModuleLoader};
 use rquickjs::{
     CatchResultExt, CaughtError, Context as JsContext, Ctx, Function, Module, Object, Runtime, TypedArray, Value, qjs,
 };
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
@@ -144,7 +144,10 @@ fn bind<'js>(ctx: &Ctx<'js>, doc: &SharedDoc, open_select: &Rc<Cell<Option<NodeI
         .get_node(nid(id))
         .map(|n| ids(n.children.iter().copied()))
         .unwrap_or_default());
-    native!("text", |d, id: f64| d.get_node(nid(id)).map(|n| n.text_content()).unwrap_or_default());
+    native!("text", |d, id: f64| match d.get_node(nid(id)).map(|n| &n.data) {
+        Some(blitz_dom::node::NodeData::Comment { contents }) => contents.clone(),
+        _ => d.get_node(nid(id)).map(|n| n.text_content()).unwrap_or_default(),
+    });
     native!("setText", |d, id: f64, s: String| {
         let Some(node) = d.get_node(nid(id)) else { return };
         if node.is_element() {
@@ -363,6 +366,67 @@ struct Timer {
     every: Option<Duration>,
 }
 
+/// A Rust function the page can call with `hui.invoke`: JSON arguments in, JSON result or
+/// an error message out. It runs on its own thread.
+pub type Command = Arc<dyn Fn(&str) -> Result<String, String> + Send + Sync>;
+
+/// What Rust sends to the page: the result of a `hui.invoke` call, or an event for `hui.on`.
+pub enum Inbound {
+    Reply { id: u32, result: Result<String, String> },
+    Event { name: String, json: String },
+}
+
+/// The app's commands and the channel from Rust to the page. It outlives any one page, so
+/// `hui dev` reloads keep working with an emitter made at startup.
+pub struct Bridge {
+    pub commands: HashMap<String, Command>,
+    pub tx: mpsc::Sender<Inbound>,
+    rx: RefCell<mpsc::Receiver<Inbound>>,
+    /// Rung after every message, so the window wakes up to deliver it.
+    pub bell: Option<futures::channel::mpsc::UnboundedSender<()>>,
+    pub bell_rx: RefCell<Option<futures::channel::mpsc::UnboundedReceiver<()>>>,
+    pub pending: Cell<usize>,
+}
+
+impl Bridge {
+    pub fn new(with_bell: bool) -> Self {
+        let (tx, rx) = mpsc::channel();
+        let (bell, bell_rx) = if with_bell {
+            let (t, r) = futures::channel::mpsc::unbounded();
+            (Some(t), Some(r))
+        } else {
+            (None, None)
+        };
+        Bridge { commands: HashMap::new(), tx, rx: RefCell::new(rx), bell, bell_rx: RefCell::new(bell_rx), pending: Cell::new(0) }
+    }
+}
+
+pub fn ring(bell: &Option<futures::channel::mpsc::UnboundedSender<()>>) {
+    if let Some(bell) = bell {
+        let _ = bell.unbounded_send(());
+    }
+}
+
+fn bind_bridge<'js>(ctx: &Ctx<'js>, bridge: &Rc<Bridge>) -> rquickjs::Result<()> {
+    let host: Object = ctx.globals().get("__host")?;
+    let b = bridge.clone();
+    host.set("invoke", Function::new(ctx.clone(), move |id: u32, name: String, args: String| {
+        b.pending.set(b.pending.get() + 1);
+        let (tx, bell) = (b.tx.clone(), b.bell.clone());
+        let Some(command) = b.commands.get(&name).cloned() else {
+            let _ = tx.send(Inbound::Reply { id, result: Err(format!("unknown command: {name}")) });
+            return ring(&bell);
+        };
+        // ponytail: one thread per call; a pool if apps invoke thousands of times a second
+        std::thread::spawn(move || {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| command(&args)))
+                .unwrap_or_else(|_| Err(format!("command {name} panicked")));
+            let _ = tx.send(Inbound::Reply { id, result });
+            ring(&bell);
+        });
+    })?)
+}
+
 struct FetchDone {
     id: u32,
     status: u16,
@@ -418,6 +482,9 @@ pub struct Page {
     pub pick_files: Rc<Cell<Option<(NodeId, bool)>>>,
     /// The files the user picked. Page scripts can read these and no others.
     picked: Rc<RefCell<HashSet<PathBuf>>>,
+    pub bridge: Rc<Bridge>,
+    /// Promises rejected with no handler yet, by promise, reported once jobs have run.
+    unhandled: Rc<RefCell<Vec<(usize, String)>>>,
     js: JsContext,
     _rt: Runtime,
 }
@@ -495,7 +562,12 @@ fn bind_host<'js>(
 }
 
 impl Page {
+    #[cfg(any(test, feature = "screenshot"))]
     pub fn load(html: &str, files: Files, storage_key: &str) -> Result<Self, String> {
+        Self::load_with(html, files, storage_key, Rc::new(Bridge::new(false)))
+    }
+
+    pub fn load_with(html: &str, files: Files, storage_key: &str, bridge: Rc<Bridge>) -> Result<Self, String> {
         let files = Arc::new(files);
         let config = DocumentConfig {
             ua_stylesheets: vec![
@@ -504,6 +576,7 @@ impl Page {
             ],
             base_url: Some(BASE_URL.into()),
             net_provider: Some(Arc::new(FileProvider(files.clone()))),
+            html_parser_provider: Some(Arc::new(blitz_html::HtmlProvider)),
             ..Default::default()
         };
         let mut html_doc = HtmlDocument::from_html(html, config);
@@ -534,6 +607,22 @@ impl Page {
 
         let doc = Rc::new(RefCell::new(html_doc));
         let rt = Runtime::new().map_err(|e| e.to_string())?;
+        let unhandled: Rc<RefCell<Vec<(usize, String)>>> = Rc::default();
+        let track = unhandled.clone();
+        rt.set_host_promise_rejection_tracker(Some(Box::new(move |_, promise, reason, handled| {
+            // SAFETY: a promise is an object, so its JSValue holds an object pointer.
+            let key = unsafe { qjs::JS_VALUE_GET_PTR(promise.as_raw()) } as usize;
+            let mut track = track.borrow_mut();
+            if handled {
+                track.retain(|(k, _)| *k != key);
+                return;
+            }
+            let mut message = reason.get::<rquickjs::Coerced<String>>().map(|s| s.0).unwrap_or_default();
+            if let Some(stack) = reason.as_object().and_then(|o| o.get::<_, String>("stack").ok()).filter(|s| !s.trim().is_empty()) {
+                message = format!("{message}\n{}", stack.trim_end());
+            }
+            track.push((key, message));
+        })));
         rt.set_loader(ModuleLoader(files.clone()), ModuleLoader(files.clone()));
         let js = JsContext::full(&rt).map_err(|e| e.to_string())?;
         let timers = Rc::new(RefCell::new(vec![]));
@@ -544,10 +633,11 @@ impl Page {
         js.with(|ctx| {
             bind(&ctx, &doc, &open_select)?;
             bind_host(&ctx, &files, &timers, &fetch_tx, &fetches, storage_key)?;
-            bind_files(&ctx, &pick_files, &picked)
+            bind_files(&ctx, &pick_files, &picked)?;
+            bind_bridge(&ctx, &bridge)
         })
         .map_err(|e| e.to_string())?;
-        let mut page = Page { doc, errors: vec![], title, timers, fetch_rx, fetches, open_select, pick_files, picked, js, _rt: rt };
+        let mut page = Page { doc, errors: vec![], title, timers, fetch_rx, fetches, open_select, pick_files, picked, bridge, unhandled, js, _rt: rt };
         page.eval("prelude.js", PRELUDE);
         for (src, inline, module) in classic.into_iter().chain(deferred) {
             let (name, code) = match src {
@@ -619,6 +709,9 @@ impl Page {
                 }
             }
         });
+        for (_, message) in self.unhandled.borrow_mut().drain(..) {
+            self.errors.push(format!("Uncaught (in promise) {message}"));
+        }
     }
 
     /// Selects option `index` of `select`, sending `input` and `change` when it changes.
@@ -658,12 +751,27 @@ impl Page {
     /// When the page next needs to run without user input, if ever.
     pub fn next_wake(&self) -> Option<Instant> {
         let timer = self.timers.borrow().iter().map(|t| t.due).min();
-        let frame = (self.fetches.get() > 0 || self.doc.borrow().is_animating()).then(|| Instant::now() + Duration::from_millis(16));
+        let busy = self.fetches.get() > 0 || (self.bridge.pending.get() > 0 && self.bridge.bell.is_none());
+        let frame = (busy || self.doc.borrow().is_animating()).then(|| Instant::now() + Duration::from_millis(16));
         timer.into_iter().chain(frame).min()
     }
 
-    /// Runs due timers and delivers finished network requests.
+    /// Runs due timers and delivers finished network requests, command results and events.
     pub fn tick(&mut self) {
+        let inbox: Vec<Inbound> = self.bridge.rx.borrow().try_iter().collect();
+        for message in inbox {
+            match message {
+                Inbound::Reply { id, result } => {
+                    self.bridge.pending.set(self.bridge.pending.get().saturating_sub(1));
+                    let (ok, payload) = match result {
+                        Ok(json) => (true, json),
+                        Err(e) => (false, e),
+                    };
+                    self.call("__invokeDone", (id, ok, payload));
+                }
+                Inbound::Event { name, json } => self.call("__emit", (name, json)),
+            }
+        }
         while let Ok(done) = self.fetch_rx.try_recv() {
             self.fetches.set(self.fetches.get().saturating_sub(1));
             let headers: Vec<Vec<String>> = done.headers.into_iter().map(|(k, v)| vec![k, v]).collect();
@@ -1063,6 +1171,36 @@ mod tests {
         assert_eq!(read(&other), "undefined", "scripts cannot read files the user did not pick");
         assert_eq!(read(&notes), "104,195,169,108,108,111,32,104,117,105");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn inner_html_parses_fragments_and_serializes_back_to_valid_html() {
+        let html = r#"<dl id="list"></dl><script>
+            const tmp = document.createElement("div");
+            tmp.innerHTML = '<dt class="k">a &amp; b</dt><dd></dd><br><!--note-->';
+            document.getElementById("list").insertAdjacentHTML("beforeend", "<dt>x</dt><dd>1</dd>");
+            </script>"#;
+        let mut page = Page::load(html, Files::Embedded(vec![]), "test").unwrap();
+        assert_eq!(js(&page, "tmp.childNodes.length"), "4");
+        assert_eq!(js(&page, "tmp.innerHTML"), r#"<dt class="k">a &amp; b</dt><dd></dd><br><!--note-->"#);
+        assert_eq!(js(&page, "document.getElementById('list').outerHTML"), r#"<dl id="list"><dt>x</dt><dd>1</dd></dl>"#);
+        page.resolve();
+        assert_eq!(text(&page, "#list"), "x1");
+    }
+
+    #[test]
+    fn unhandled_promise_rejections_are_reported() {
+        let html = r#"<button id="b">go</button>
+            <script type="module">await new Promise((r) => setTimeout(r, 1)); throw new Error("after await");</script>
+            <script>
+              document.getElementById("b").addEventListener("click", async () => { throw new Error("in async listener"); });
+              Promise.reject(new Error("handled later")).catch(() => {});
+            </script>"#;
+        let mut page = Page::load(html, Files::Embedded(vec![]), "test").unwrap();
+        settle(&mut page);
+        click(&mut page, "#b");
+        let first_lines: Vec<&str> = page.errors.iter().map(|e| e.lines().next().unwrap()).collect();
+        assert_eq!(first_lines, ["Uncaught (in promise) Error: after await", "Uncaught (in promise) Error: in async listener"]);
     }
 
     fn js(page: &Page, expr: &str) -> String {

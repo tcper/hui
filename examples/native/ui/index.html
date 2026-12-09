@@ -1,0 +1,36 @@
+<!doctype html>
+<html>
+<head>
+  <title>hui + Rust</title>
+  <style>
+    body { margin: 0; padding: 24px; font: 15px/1.5 system-ui, sans-serif; color: #16181d; background: #f4f5f8; }
+    .card { background: white; border: 1px solid #e3e5ea; border-radius: 12px; padding: 16px 20px; margin-bottom: 16px; }
+    h2 { font-size: 15px; margin: 0 0 8px; }
+    dl { display: grid; grid-template-columns: 80px 1fr; gap: 4px 12px; margin: 0; }
+    dt { color: #6b7280; }
+    dd { margin: 0; }
+    button { padding: 6px 14px; border: 0; border-radius: 6px; background: #3355ff; color: white; font-size: 14px; }
+    .bar { height: 8px; border-radius: 4px; background: #e3e5ea; margin: 12px 0 6px; overflow: hidden; }
+    .fill { height: 100%; width: 0; background: #22c55e; transition: width 0.15s linear; }
+    ul { margin: 0; padding-left: 20px; columns: 2; }
+    .error { color: #b91c1c; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2>hui.invoke("system")</h2>
+    <dl id="system"></dl>
+  </div>
+  <div class="card">
+    <h2>hui.invoke("work", 20) with hui.on("progress")</h2>
+    <button id="start">Start</button>
+    <div class="bar"><div class="fill" id="fill"></div></div>
+    <div id="status">Idle</div>
+  </div>
+  <div class="card">
+    <h2>hui.invoke("list", dir)</h2>
+    <ul id="files"></ul>
+  </div>
+  <script type="module" src="main.js"></script>
+</body>
+</html>
