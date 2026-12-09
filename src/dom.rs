@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 use std::{cell::Cell, cell::RefCell, fs, path::PathBuf, ptr, rc::Rc};
 
 const PRELUDE: &str = include_str!("prelude.js");
+const COMPOSER: &str = include_str!("composer.js");
 
 const UA_CSS: &str = r#"
 select {
@@ -921,6 +922,7 @@ impl Page {
         .map_err(|e| e.to_string())?;
         let mut page = Page { doc, errors: vec![], title, timers, fetch_rx, fetches, conns, open_select, pick_files, picked, bridge, files: files.clone(), shell, window_active, unhandled, thrown, js, _rt: rt };
         page.eval("prelude.js", PRELUDE);
+        page.eval("composer.js", COMPOSER);
         for (src, inline, module) in classic.into_iter().chain(deferred) {
             let (name, code) = match src {
                 None => ("<script>".to_string(), inline),
@@ -1208,6 +1210,9 @@ impl Page {
 }
 
 #[cfg(test)]
+mod composer_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use blitz_traits::events::{
@@ -1215,7 +1220,7 @@ mod tests {
         MouseEventButtons, PointerCoords, PointerDetails,
     };
 
-    fn click_at(page: &mut Page, x: f32, y: f32) {
+    pub(super) fn click_at(page: &mut Page, x: f32, y: f32) {
         let ev = |buttons| BlitzPointerEvent {
             id: BlitzPointerId::MOUSE,
             is_primary: true,
@@ -1231,13 +1236,13 @@ mod tests {
         page.handle(UiEvent::PointerUp(ev(MouseEventButtons::None)));
     }
 
-    fn click(page: &mut Page, sel: &str) {
+    pub(super) fn click(page: &mut Page, sel: &str) {
         page.resolve();
         let (x, y) = center(page, sel);
         click_at(page, x, y);
     }
 
-    fn key(page: &mut Page, k: keyboard_types::Key, text: Option<&str>) {
+    pub(super) fn key(page: &mut Page, k: keyboard_types::Key, text: Option<&str>) {
         for state in [KeyState::Pressed, KeyState::Released] {
             let ev = BlitzKeyEvent {
                 key: k.clone(),
@@ -1265,7 +1270,7 @@ mod tests {
         d.query_selector_all(sel).unwrap().iter().map(|&i| d.get_node(i).unwrap().text_content()).collect()
     }
 
-    fn center(page: &Page, sel: &str) -> (f32, f32) {
+    pub(super) fn center(page: &Page, sel: &str) -> (f32, f32) {
         let d = page.doc.borrow();
         let id = d.query_selector(sel).unwrap().unwrap();
         let r = d.get_client_bounding_rect(id).unwrap();
@@ -1672,7 +1677,7 @@ mod tests {
         assert!((12..=20).contains(&drawn.len()), "drew {} boxes", drawn.len());
     }
 
-    fn shortcut(page: &mut Page, c: &str) {
+    pub(super) fn shortcut(page: &mut Page, c: &str) {
         let ev = BlitzKeyEvent {
             key: keyboard_types::Key::Character(c.into()),
             code: keyboard_types::Code::Unidentified,
@@ -1967,7 +1972,7 @@ mod tests {
         assert!(page.next_wake().is_none(), "a closed event source keeps the page awake");
     }
 
-    fn js(page: &Page, expr: &str) -> String {
+    pub(super) fn js(page: &Page, expr: &str) -> String {
         page.js.with(|ctx| ctx.eval::<rquickjs::Coerced<String>, _>(expr).map(|s| s.0).unwrap_or_else(|e| format!("error: {e}")))
     }
 
