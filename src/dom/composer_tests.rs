@@ -821,3 +821,53 @@ fn text_services_read_and_replace_committed_text() {
         assert_eq!(js(&field, "[document.getElementById('f').value, document.getElementById('f').selectionStart, inputs].join()"), "héllo,2,1", "{tag}");
     }
 }
+
+#[test]
+fn composer_works_from_react_through_a_ref() {
+    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/frameworks/react");
+    let html = r#"<div id="root"></div>
+        <script src="vendor/react.production.min.js"></script>
+        <script src="vendor/react-dom.production.min.js"></script>
+        <script>
+            const { useRef, useEffect, useState, createElement: h } = React;
+            function App() {
+                const ref = useRef(null);
+                const [sent, setSent] = useState([]);
+                useEffect(() => {
+                    const c = ref.current;
+                    c.value = [{ type: "paragraph", content: [{ text: "from react" }] }];
+                    const onSubmit = () => { setSent((s) => [...s, c.text]); c.clear(); };
+                    c.addEventListener("submit", onSubmit);
+                    return () => c.removeEventListener("submit", onSubmit);
+                }, []);
+                return h("div", null, h("hui-composer", { ref, id: "c", placeholder: "Say something" }), h("ul", { id: "sent" }, sent.map((t, i) => h("li", { key: i }, t))));
+            }
+            ReactDOM.createRoot(document.getElementById("root")).render(h(App));
+        </script>"#;
+    let mut page = Page::load(html, Files::Dir(dir), "hui-test-react-composer").unwrap();
+    page.settle(10);
+    assert!(page.errors.is_empty(), "{:?}", page.errors);
+    page.eval("caret", "window.c = document.getElementById('c'); c.focus(); c.__select({anchor:{b:0,o:10},focus:{b:0,o:10}});");
+    page.resolve();
+    type_text(&mut page, " ok");
+    named(&mut page, K::Enter, M::empty());
+    page.tick();
+    page.resolve();
+    assert_eq!(hc(&page, "[[...document.querySelectorAll('#sent li')].map((li) => li.textContent), c.isEmpty, c.placeholder]"), json!([["from react ok"], true, "Say something"]));
+}
+
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+#[test]
+fn composer_speed_keystroke_under_16ms() {
+    let mut page = focused("Array.from({ length: 20 }, (_, i) => ({ type: 'paragraph', content: [{ text: ('word' + i + ' ').repeat(16).slice(0, 100) }] }))", 19, 100);
+    let mut times = vec![];
+    for _ in 0..50 {
+        let start = std::time::Instant::now();
+        press(&mut page, keyboard_types::Key::Character("a".into()), M::empty());
+        times.push(start.elapsed());
+    }
+    let max = times.iter().max().unwrap();
+    let avg = times.iter().sum::<std::time::Duration>() / times.len() as u32;
+    println!("keystroke: avg {avg:?}, max {max:?}");
+    assert!(max.as_millis() < 16, "avg {avg:?}, max {max:?}");
+}

@@ -1,0 +1,4 @@
+{
+  "compilerOptions": { "strict": true, "noEmit": true, "lib": ["dom", "es2022"], "types": [] },
+  "files": ["client.d.ts", "index.d.ts", "check-types.ts"]
+}

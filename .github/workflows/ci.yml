@@ -13,6 +13,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --locked
+      # Tests that time the composer only mean something in a release build.
+      - run: cargo test --release --locked --lib -- composer_speed pasting_huge
 
   # Phase 6's exit check: a fresh Vite React app goes npm i -D hui-rs -> npx hui dev ->
   # npx hui bundle -> a valid .app, using this commit's hui and npm package.
@@ -26,6 +28,8 @@ jobs:
         with:
           node-version: 22
       - run: cargo build --locked
+      - name: The npm package's type declarations compile
+        run: npx -y -p typescript@5.6.3 tsc -p npm/hui-rs
       - name: Create a Vite React app and add hui-rs
         run: |
           npm create -y vite@latest app -- --template react-ts --no-interactive
