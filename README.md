@@ -86,9 +86,10 @@ Each image is a real `hui` window, rendered offscreen with `hui shot`.
 | <img src="https://raw.githubusercontent.com/tcper/hui/main/docs/showcase.png" alt="The showcase example: a header with links, a three-column grid of cards with styled text, a red and black list, a wide card with an orange circle, and primary and secondary buttons" width="420"> | <img src="https://raw.githubusercontent.com/tcper/hui/main/docs/login.png" alt="The login example: email, masked password, role select, plan radios, a remember-me checkbox, a bio and an experience slider" width="300"> |
 | Grid, flex, custom properties, `calc()`, lists and buttons. | Every common form control, with validation and `FormData`. |
 
-| `examples/chat` | |
-| <img src="https://raw.githubusercontent.com/tcper/hui/main/docs/chat.png" alt="The chat example: a purple sidebar with three channels and an unread count, a list of messages with avatars, a sent message with bold text, a code span and a highlighted mention, and a composer showing an @mention completion" width="420"> | |
-| Channels, 10,000 messages of history over `WebSocket`, a composer with @mentions, pasted images and notifications. | |
+| `examples/chat` |
+|---|
+| <img src="https://raw.githubusercontent.com/tcper/hui/main/docs/chat.png" alt="The chat example: a purple sidebar with three channels and an unread count, a list of messages with avatars, a sent message with bold text, a code span and a highlighted mention, and a composer showing an @mention completion" width="420"> |
+| Channels, 10,000 messages of history over `WebSocket`, a composer with @mentions, pasted images and notifications. |
 
 The todo example is the image at the top. `examples/frameworks` has the same todo app in React, Vue and Preact.
 
