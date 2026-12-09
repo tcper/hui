@@ -104,3 +104,29 @@ jobs:
           EOF
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "$TAG" --notes-file notes.md --verify-tag
           gh release upload "$TAG" hui-rs-*.tar.gz hui-rs-*.tar.gz.sha256 --clobber
+
+  # Publishes the npm packages with the same binaries, when the repository has an NPM_TOKEN
+  # secret. Without it this job does nothing; publish with npm/publish.sh instead.
+  npm:
+    needs: [check, build, publish]
+    runs-on: ubuntu-latest
+    env:
+      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        if: env.NPM_TOKEN != ''
+        with:
+          ref: ${{ needs.check.outputs.tag }}
+      - uses: actions/setup-node@v4
+        if: env.NPM_TOKEN != ''
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        if: env.NPM_TOKEN != ''
+        with:
+          merge-multiple: true
+          path: archives
+      - if: env.NPM_TOKEN != '' && hashFiles('npm/publish.sh') != ''
+        env:
+          TAG: ${{ needs.check.outputs.tag }}
+        run: npm/publish.sh "${TAG#v}" archives

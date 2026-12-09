@@ -1,0 +1,22 @@
+{
+  "name": "hui-rs",
+  "version": "0.0.0",
+  "description": "Run a web front end as a native desktop app: HTML, CSS and JS drawn by GPUI, no browser inside.",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "git+https://github.com/tcper/hui.git" },
+  "homepage": "https://tcper.github.io/hui",
+  "keywords": ["desktop", "gpui", "native", "vite", "electron-alternative", "tauri-alternative"],
+  "type": "module",
+  "bin": { "hui": "bin/hui.js" },
+  "exports": {
+    ".": { "types": "./index.d.ts", "default": "./index.js" },
+    "./client": { "types": "./client.d.ts" }
+  },
+  "types": "index.d.ts",
+  "files": ["bin", "index.js", "index.d.ts", "client.d.ts"],
+  "engines": { "node": ">=18" },
+  "optionalDependencies": {
+    "hui-rs-darwin-arm64": "0.0.0",
+    "hui-rs-darwin-x64": "0.0.0"
+  }
+}

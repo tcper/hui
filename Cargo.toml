@@ -10,7 +10,7 @@ documentation = "https://docs.rs/hui-rs"
 readme = "README.md"
 keywords = ["gpui", "html", "gui", "desktop", "quickjs"]
 categories = ["gui", "command-line-utilities"]
-exclude = ["docs/", "examples/frameworks/", "examples/vite/", "tests/visual/"]
+exclude = ["docs/", "examples/frameworks/", "examples/vite/", "npm/", "tests/visual/"]
 
 [lib]
 name = "hui"

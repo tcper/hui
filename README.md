@@ -140,6 +140,18 @@ document.getElementById("inc").addEventListener("click", () => {
 
 `<title>` becomes the window title. Scripts run in order, both `<script src="...">` and inline `<script>` blocks.
 
+## Use it in a front-end project
+
+hui runs the build output of a Vite project (React, Vue, Svelte, or plain TypeScript):
+
+```sh
+npm i -D hui-rs        # the hui command and its types; installs only the binary for your Mac
+npx hui dev            # vite build --watch + a native window that reloads on save
+npx hui run dist       # run the last build
+```
+
+The official `npm create vite` templates run unchanged; their builds are in [`examples/vite`](examples/vite). Use a hash router, or a history router with `pushState`, and call APIs with absolute URLs. To call Rust from the page, `import { invoke, on } from "hui-rs"` (see below).
+
 ## Call Rust from JavaScript
 
 Register Rust functions, then call them from the page. Each call runs on its own thread, and arguments and results travel as JSON:
@@ -254,6 +266,7 @@ Issues and pull requests are welcome.
 
 ### Unreleased
 
+- An npm package, `hui-rs`, for front-end projects: `npx hui dev` runs `vite build --watch` with a window that reloads, `import { invoke, on } from "hui-rs"` is typed, and npm installs only the binary for your Mac.
 - The official Vite templates for React, Vue, Svelte and TypeScript run unchanged (`examples/vite`), tested by clicking through each.
 - SVG images are drawn: `<img src="x.svg">`, inline `<svg>`, `data:` SVGs, and sprite icons (`<use href="icons.svg#name">`).
 - `letter-spacing`, CSS border triangles, and `ui-monospace`/`monospace` drawn in Menlo as Chrome does on macOS.

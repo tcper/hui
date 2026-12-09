@@ -1,0 +1,48 @@
+#!/bin/sh
+# Publishes the npm packages for a release: the platform packages with the binaries from
+# that GitHub release, then hui-rs itself. Needs NPM_TOKEN in the environment; the token is
+# read from there and never written to disk. NPM_DRY_RUN=1 checks everything without uploading.
+#
+#   NPM_TOKEN=... npm/publish.sh 0.6.0 [directory with the release .tar.gz files]
+set -eu
+version=${1:?usage: npm/publish.sh VERSION [ARCHIVE_DIR]}
+here=$(cd "$(dirname "$0")" && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+printf '//registry.npmjs.org/:_authToken=${NPM_TOKEN}\n' > "$work/npmrc"
+export NPM_CONFIG_USERCONFIG="$work/npmrc"
+dry=${NPM_DRY_RUN:+--dry-run}
+
+archives=${2:-$work/archives}
+if [ $# -lt 2 ]; then
+  mkdir -p "$archives"
+  for arch in aarch64 x86_64; do
+    file="hui-rs-$arch-apple-darwin-v$version.tar.gz"
+    curl -fsSL -o "$archives/$file" "https://github.com/tcper/hui/releases/download/v$version/$file"
+  done
+fi
+
+set_version() {
+  node -e '
+    const fs = require("fs"), [file, v] = process.argv.slice(1);
+    const pkg = JSON.parse(fs.readFileSync(file, "utf8"));
+    pkg.version = v;
+    for (const name of Object.keys(pkg.optionalDependencies ?? {})) pkg.optionalDependencies[name] = v;
+    fs.writeFileSync(file, JSON.stringify(pkg, null, 2) + "\n");
+  ' "$1/package.json" "$version"
+}
+
+for pair in arm64:aarch64 x64:x86_64; do
+  cpu=${pair%%:*}
+  name="hui-rs-${pair#*:}-apple-darwin-v$version"
+  tar xzf "$archives/$name.tar.gz" -C "$work"
+  cp -R "$here/platforms/darwin-$cpu" "$work/darwin-$cpu"
+  mkdir -p "$work/darwin-$cpu/bin"
+  cp "$work/$name/hui" "$work/darwin-$cpu/bin/hui"
+  set_version "$work/darwin-$cpu"
+  (cd "$work/darwin-$cpu" && npm publish --access public $dry)
+done
+
+cp -R "$here/hui-rs" "$work/hui-rs"
+set_version "$work/hui-rs"
+(cd "$work/hui-rs" && npm publish --access public $dry)

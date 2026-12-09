@@ -1,0 +1,10 @@
+{
+  "name": "hui-rs-darwin-arm64",
+  "version": "0.0.0",
+  "description": "The hui binary for macOS (arm64). Installed by the hui-rs package.",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "git+https://github.com/tcper/hui.git" },
+  "os": ["darwin"],
+  "cpu": ["arm64"],
+  "files": ["bin/hui"]
+}
