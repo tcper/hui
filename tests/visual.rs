@@ -1,8 +1,7 @@
 use image::{Rgba, RgbaImage, imageops};
 use std::path::PathBuf;
 
-// Known gaps that keep "boxes" above zero: GPUI has no group opacity layers and no
-// elliptical corners.
+// Known gap that keeps "boxes" above zero: GPUI has no group opacity layers.
 const PAGES: &[(&str, f64)] = &[
     ("boxes", 0.015),
     ("gradients", 0.005),
@@ -12,6 +11,7 @@ const PAGES: &[(&str, f64)] = &[
     ("positioning", 0.005),
     ("images", 0.005),
     ("layout", 0.005),
+    ("transforms", 0.005),
 ];
 
 fn mismatch(a: &RgbaImage, b: &RgbaImage) -> (f64, RgbaImage) {

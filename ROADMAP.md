@@ -102,11 +102,16 @@ What was added:
 
 Known gaps:
 
-- GPUI has two-stop gradients; middle stops are dropped. Radial gradients are not drawn.
+- GPUI has two-stop gradients. Linear gradients with more stops are drawn as bands when
+  they run straight up, down, left or right; a diagonal one keeps its first and last stops.
+  Radial gradients are drawn as 48 nested ellipses (fixed after phase 5).
 - GPUI has no group opacity layers, so nested content in a semi-transparent parent blends
-  slightly differently from Chrome. It also has no elliptical corners, so
-  `border-radius: 50%` on a rectangle draws a pill.
-- Transforms, filters, `clip-path` and masks are not drawn.
+  slightly differently from Chrome.
+- GPUI cannot transform a layer. `translate` is drawn exactly. A rotated or scaled box
+  draws its background color and borders as transformed paths, but its text, images and
+  children are only moved, not rotated or scaled (fixed in part after phase 5). Elliptical
+  corners and rounded borders with a color per side are drawn as paths too.
+- Filters, `clip-path` and masks are not drawn.
 - Blitz's inline layout ignores horizontal margins on inline elements (see the showcase nav).
 
 The original plan for this phase:
@@ -201,8 +206,8 @@ How it was built:
 - F12 in `hui dev` toggles the inspector: the element under the mouse is outlined with its
   selector and size, and a click prints its box and main computed styles to the terminal.
 
-Not done: `transitionend` and `animationend` events, and a tree view in the inspector.
-Transforms are animated by Stylo but not drawn yet (phase 2 gap).
+Not done: `transitionend` and `animationend` events (Blitz keeps its animation list
+private), and a tree view in the inspector.
 
 The original plan for this phase:
 

@@ -57,10 +57,16 @@ fn line_angle(d: &LineDirection) -> f32 {
     }
 }
 
-// ponytail: GPUI gradients have two stops; the first and last CSS stops are used, middle stops dropped
-fn gradient(g: &Gradient, current: &AbsoluteColor, len: f32) -> Option<Background> {
-    let Gradient::Linear { direction, items, .. } = g else { return None };
-    let stops: Vec<(Hsla, Option<f32>)> = items
+type Stops = Vec<(Hsla, f32)>;
+
+/// CSS color stops as (color, position from 0 to 1 along a line of `len` px), with missing
+/// positions filled in and positions made non-decreasing, as the spec says.
+fn color_stops(
+    items: &[GenericGradientItem<style::values::computed::Color, style::values::computed::LengthPercentage>],
+    current: &AbsoluteColor,
+    len: f32,
+) -> Stops {
+    let mut stops: Vec<(Hsla, Option<f32>)> = items
         .iter()
         .filter_map(|item| match item {
             GenericGradientItem::SimpleColorStop(c) => Some((hsla(c.resolve_to_absolute(current)), None)),
@@ -71,12 +77,176 @@ fn gradient(g: &Gradient, current: &AbsoluteColor, len: f32) -> Option<Backgroun
             GenericGradientItem::InterpolationHint(_) => None,
         })
         .collect();
-    let (first, last) = (stops.first()?, stops.last()?);
-    Some(linear_gradient(
-        line_angle(direction),
-        linear_color_stop(first.0, first.1.unwrap_or(0.0)),
-        linear_color_stop(last.0, last.1.unwrap_or(1.0)),
-    ))
+    let n = stops.len();
+    if n == 0 {
+        return vec![];
+    }
+    stops[0].1.get_or_insert(0.0);
+    stops[n - 1].1.get_or_insert(1.0);
+    let mut max = f32::MIN;
+    for p in stops.iter_mut().filter_map(|s| s.1.as_mut()) {
+        *p = p.max(max);
+        max = *p;
+    }
+    let mut i = 1;
+    while i < n {
+        if stops[i].1.is_none() {
+            let end = (i..n).find(|&j| stops[j].1.is_some()).unwrap();
+            let (a, b) = (stops[i - 1].1.unwrap(), stops[end].1.unwrap());
+            for (j, stop) in stops[i..end].iter_mut().enumerate() {
+                stop.1 = Some(a + (b - a) * (j + 1) as f32 / (end - i + 1) as f32);
+            }
+            i = end;
+        }
+        i += 1;
+    }
+    stops.into_iter().map(|(c, p)| (c, p.unwrap())).collect()
+}
+
+fn color_at(stops: &[(Hsla, f32)], t: f32) -> Hsla {
+    let Some(i) = stops.iter().position(|s| s.1 >= t) else { return stops[stops.len() - 1].0 };
+    if i == 0 || stops[i].1 <= stops[i - 1].1 {
+        return stops[i].0;
+    }
+    let ((a, pa), (b, pb)) = (stops[i - 1], stops[i]);
+    let f = (t - pa) / (pb - pa);
+    let (a, b) = (Rgba::from(a), Rgba::from(b));
+    let alpha = a.a + (b.a - a.a) * f;
+    let mix = |x: f32, y: f32| if alpha > 0.0 { (x * a.a + (y * b.a - x * a.a) * f) / alpha } else { 0.0 };
+    Rgba { r: mix(a.r, b.r), g: mix(a.g, b.g), b: mix(a.b, b.b), a: alpha }.into()
+}
+
+type Band = ((f32, f32, f32, f32), Background);
+
+/// A linear gradient as bands of two-stop GPUI gradients, each with its rect inside the box.
+// ponytail: GPUI gradients have two stops, so a diagonal gradient keeps only its first and last stops
+fn gradient(g: &Gradient, current: &AbsoluteColor, w: f32, h: f32) -> Vec<Band> {
+    let Gradient::Linear { direction, items, .. } = g else { return vec![] };
+    let angle = line_angle(direction).rem_euclid(360.0);
+    let len = (w * angle.to_radians().sin()).abs() + (h * angle.to_radians().cos()).abs();
+    let stops = color_stops(items, current, len);
+    let n = stops.len();
+    if n == 0 {
+        return vec![];
+    }
+    let (first, last) = (stops[0], stops[n - 1]);
+    if n <= 2 || ![0.0, 90.0, 180.0, 270.0].contains(&angle) {
+        let fill = linear_gradient(angle, linear_color_stop(first.0, first.1), linear_color_stop(last.0, last.1));
+        return vec![((0.0, 0.0, w, h), fill)];
+    }
+    let points: Stops =
+        std::iter::once((first.0, 0.0)).chain(stops).chain(std::iter::once((last.0, 1.0))).map(|(c, p)| (c, p.clamp(0.0, 1.0))).collect();
+    points
+        .windows(2)
+        .filter(|ab| ab[1].1 > ab[0].1)
+        .map(|ab| {
+            let ((ca, s), (cb, e)) = (ab[0], ab[1]);
+            let rect = match angle as u32 {
+                180 => (0.0, s * h, w, (e - s) * h),
+                0 => (0.0, (1.0 - e) * h, w, (e - s) * h),
+                90 => (s * w, 0.0, (e - s) * w, h),
+                _ => ((1.0 - e) * w, 0.0, (e - s) * w, h),
+            };
+            (rect, linear_gradient(angle, linear_color_stop(ca, 0.0), linear_color_stop(cb, 1.0)))
+        })
+        .collect()
+}
+
+/// A radial gradient's centre, radii and stops, in the box's coordinates.
+fn radial(g: &Gradient, current: &AbsoluteColor, w: f32, h: f32) -> Option<(f32, f32, f32, f32, Stops)> {
+    use std::f32::consts::SQRT_2;
+    use style::values::generics::image::{Circle, EndingShape, Ellipse, ShapeExtent};
+    let Gradient::Radial { shape, position, items, .. } = g else { return None };
+    let cx = position.horizontal.resolve(CSSPixelLength::new(w)).px();
+    let cy = position.vertical.resolve(CSSPixelLength::new(h)).px();
+    let (near_x, far_x) = (cx.min(w - cx).abs(), cx.max(w - cx).abs());
+    let (near_y, far_y) = (cy.min(h - cy).abs(), cy.max(h - cy).abs());
+    let (rx, ry) = match shape {
+        EndingShape::Circle(Circle::Radius(r)) => (r.0.px(), r.0.px()),
+        EndingShape::Circle(Circle::Extent(e)) => {
+            let r = match e {
+                ShapeExtent::ClosestSide | ShapeExtent::Contain => near_x.min(near_y),
+                ShapeExtent::FarthestSide => far_x.max(far_y),
+                ShapeExtent::ClosestCorner => near_x.hypot(near_y),
+                ShapeExtent::FarthestCorner | ShapeExtent::Cover => far_x.hypot(far_y),
+            };
+            (r, r)
+        }
+        EndingShape::Ellipse(Ellipse::Radii(a, b)) => {
+            (a.0.resolve(CSSPixelLength::new(w)).px(), b.0.resolve(CSSPixelLength::new(h)).px())
+        }
+        EndingShape::Ellipse(Ellipse::Extent(e)) => match e {
+            ShapeExtent::ClosestSide | ShapeExtent::Contain => (near_x, near_y),
+            ShapeExtent::FarthestSide => (far_x, far_y),
+            ShapeExtent::ClosestCorner => (near_x * SQRT_2, near_y * SQRT_2),
+            ShapeExtent::FarthestCorner | ShapeExtent::Cover => (far_x * SQRT_2, far_y * SQRT_2),
+        },
+    };
+    let stops = color_stops(items, current, rx.max(1.0));
+    (!stops.is_empty() && rx > 0.0 && ry > 0.0).then_some((cx, cy, rx, ry, stops))
+}
+
+/// The rounded-rect contour inside `inset` (top, right, bottom, left), as four corner arcs
+/// clockwise from the top-left, each from its first side to its second.
+fn corner_arcs(w: f32, h: f32, radii: [(f32, f32); 4], inset: [f32; 4]) -> [Vec<(f32, f32)>; 4] {
+    use std::f32::consts::PI;
+    let (x0, y0, x1, y1) = (inset[3], inset[0], w - inset[1], h - inset[2]);
+    let shrink = |(rx, ry): (f32, f32), sx: f32, sy: f32| ((rx - sx).max(0.0), (ry - sy).max(0.0));
+    let r = [
+        shrink(radii[0], inset[3], inset[0]),
+        shrink(radii[1], inset[1], inset[0]),
+        shrink(radii[2], inset[1], inset[2]),
+        shrink(radii[3], inset[3], inset[2]),
+    ];
+    let centers = [
+        (x0 + r[0].0, y0 + r[0].1),
+        (x1 - r[1].0, y0 + r[1].1),
+        (x1 - r[2].0, y1 - r[2].1),
+        (x0 + r[3].0, y1 - r[3].1),
+    ];
+    std::array::from_fn(|i| {
+        let start = PI + i as f32 * PI / 2.0;
+        (0..=8)
+            .map(|j| {
+                let a = start + j as f32 / 8.0 * PI / 2.0;
+                (centers[i].0 + r[i].0 * a.cos(), centers[i].1 + r[i].1 * a.sin())
+            })
+            .collect()
+    })
+}
+
+/// Draws a box's background color and borders as paths, so they can be rotated or scaled
+/// about the box's centre by `linear` ([a, b, c, d] of an affine) and have elliptical corners
+/// and a different color on each rounded side.
+fn box_paths(w: f32, h: f32, radii: [(f32, f32); 4], borders: [f32; 4], bg: Hsla, colors: [Option<Hsla>; 4], linear: [f32; 4]) -> impl IntoElement {
+    let outer = corner_arcs(w, h, radii, [0.0; 4]);
+    let inner = corner_arcs(w, h, radii, borders);
+    canvas(|_, _, _| (), move |bounds: Bounds<Pixels>, _, window: &mut Window, _: &mut App| {
+        let (ox, oy) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
+        let [a, b, c, d] = linear;
+        let map = |&(px_, py_): &(f32, f32)| {
+            let (dx, dy) = (px_ - w / 2.0, py_ - h / 2.0);
+            point(px(ox + w / 2.0 + a * dx + c * dy), px(oy + h / 2.0 + b * dx + d * dy))
+        };
+        let mut fill_polygon = |points: Vec<Point<Pixels>>, color: Hsla| {
+            let mut path = PathBuilder::fill();
+            path.add_polygon(&points, true);
+            if let Ok(path) = path.build() {
+                window.paint_path(path, color);
+            }
+        };
+        if bg.a > 0.0 {
+            fill_polygon(outer.iter().flatten().map(map).collect(), bg);
+        }
+        for side in 0..4 {
+            let Some(color) = colors[side].filter(|_| borders[side] > 0.0) else { continue };
+            let next = (side + 1) % 4;
+            let outer_edge = outer[side][4..].iter().chain(&outer[next][..=4]);
+            let inner_edge = inner[side][4..].iter().chain(&inner[next][..=4]).collect::<Vec<_>>();
+            fill_polygon(outer_edge.chain(inner_edge.into_iter().rev()).map(map).collect(), color);
+        }
+    })
+    .size_full()
 }
 
 fn clips(st: &ComputedValues) -> bool {
@@ -162,6 +332,16 @@ impl Painter<'_> {
         }
         let l = *node.final_layout();
         let (x, y) = (ox + l.location.x, oy + l.location.y);
+        let (x, y) = match node.transform().as_deref() {
+            // ponytail: GPUI cannot rotate or scale a layer, so only where the box's centre moves is drawn
+            Some(t) => {
+                let [a, b, c, d, e, f] = t.as_coeffs();
+                let (cx, cy) = (l.size.width as f64 / 2.0, l.size.height as f64 / 2.0);
+                let k = self.k() as f64;
+                (x + (a * cx + c * cy + e * k - cx) as f32, y + (b * cx + d * cy + f * k - cy) as f32)
+            }
+            None => (x, y),
+        };
         let visible = styles.as_ref().is_none_or(|st| st.get_inherited_box().visibility == Visibility::Visible);
         let opacity = styles.as_ref().map_or(1.0, |st| st.get_effects().opacity);
 
@@ -250,6 +430,36 @@ impl Painter<'_> {
             r(&b.border_bottom_right_radius),
             r(&b.border_bottom_left_radius),
         ];
+        let ellipse = |c: &BorderCornerRadius| {
+            (c.0.width.0.resolve(CSSPixelLength::new(w)).px(), c.0.height.0.resolve(CSSPixelLength::new(h)).px())
+        };
+        let mut corners = [
+            ellipse(&b.border_top_left_radius),
+            ellipse(&b.border_top_right_radius),
+            ellipse(&b.border_bottom_right_radius),
+            ellipse(&b.border_bottom_left_radius),
+        ];
+        let fit = [w / (corners[0].0 + corners[1].0), w / (corners[3].0 + corners[2].0), h / (corners[0].1 + corners[3].1), h / (corners[1].1 + corners[2].1)]
+            .into_iter()
+            .fold(1.0f32, f32::min);
+        for c in &mut corners {
+            *c = (c.0 * fit, c.1 * fit);
+        }
+        let linear = node.transform().as_deref().map(|t| {
+            let [a, b, c, d, _, _] = t.as_coeffs();
+            [a as f32, b as f32, c as f32, d as f32]
+        });
+        let linear = linear.filter(|m| *m != [1.0, 0.0, 0.0, 1.0]);
+        let border_widths = [l.border.top, l.border.right, l.border.bottom, l.border.left];
+        let side_colors = [&b.border_top_color, &b.border_right_color, &b.border_bottom_color, &b.border_left_color];
+        let colors: [Option<Hsla>; 4] =
+            std::array::from_fn(|i| (border_widths[i] > 0.0).then(|| hsla(side_colors[i].resolve_to_absolute(&current))));
+        let used: Vec<Hsla> = colors.iter().flatten().copied().collect();
+        let multicolor = used.iter().any(|c| *c != used[0]);
+        let rounded = radii.iter().any(|r| *r > 0.0);
+        let elliptical = corners.iter().any(|(a, b)| (a - b).abs() > 0.5);
+        let has_images = st.get_background().background_image.0.iter().any(|i| !matches!(i, Image::None));
+        let paths = linear.is_some() || (rounded && multicolor) || (elliptical && !has_images);
         let shape = |d: Div| {
             d.absolute()
                 .left(px(x))
@@ -277,18 +487,77 @@ impl Painter<'_> {
             })
             .collect();
         let bg = hsla(st.get_background().background_color.resolve_to_absolute(&current));
-        if bg.a > 0.0 || !shadows.is_empty() {
+        if paths {
+            if linear.is_none() && !shadows.is_empty() {
+                out.push(shape(div()).shadow(shadows).into_any_element());
+            }
+            let boxed = box_paths(w, h, corners, border_widths, bg, colors, linear.unwrap_or([1.0, 0.0, 0.0, 1.0]));
+            out.push(div().absolute().left(px(x)).top(px(y)).w(px(w)).h(px(h)).opacity(opacity).child(boxed).into_any_element());
+            if linear.is_some() {
+                // ponytail: rotated or scaled boxes draw only their background color and borders
+                return;
+            }
+        } else if bg.a > 0.0 || !shadows.is_empty() {
             out.push(shape(div()).bg(bg).shadow(shadows).into_any_element());
         }
 
-        let angle_len = (w * w + h * h).sqrt();
         let element = node.element_data();
         let layers = &st.get_background().background_image.0;
         for (i, layer) in layers.iter().enumerate().rev() {
             match layer {
+                Image::Gradient(g) if matches!(**g, Gradient::Radial { .. }) => {
+                    let Some((cx, cy, rx, ry, stops)) = radial(g, &current, w, h) else { continue };
+                    // ponytail: GPUI has no radial gradient; 48 nested ellipses stand in for a smooth ramp
+                    let rings = 48;
+                    let paint = move |bounds: Bounds<Pixels>, _: (), window: &mut Window, _: &mut App| {
+                        let o = bounds.origin;
+                        let ellipse = |t: f32| -> Vec<Point<Pixels>> {
+                            (0..=64)
+                                .map(|j| {
+                                    let a = j as f32 / 64.0 * std::f32::consts::TAU;
+                                    point(o.x + px(cx + rx * t * a.cos()), o.y + px(cy + ry * t * a.sin()))
+                                })
+                                .collect()
+                        };
+                        // Each ring is one polygon, its outer edge then its inner edge backwards,
+                        // so rings never overlap and translucent stops do not add up.
+                        let mut ring = |outer: Vec<Point<Pixels>>, inner: Vec<Point<Pixels>>, color: Hsla| {
+                            let mut path = PathBuilder::fill();
+                            let points: Vec<Point<Pixels>> = outer.into_iter().chain(inner.into_iter().rev()).collect();
+                            path.add_polygon(&points, true);
+                            if let Ok(path) = path.build() {
+                                window.paint_path(path, color);
+                            }
+                        };
+                        let beyond = 2.0 * (w + h) / rx.min(ry) + 1.0;
+                        ring(ellipse(beyond), ellipse(1.0), stops[stops.len() - 1].0);
+                        for i in 1..=rings {
+                            let (t0, t1) = ((i - 1) as f32 / rings as f32, i as f32 / rings as f32);
+                            let color = color_at(&stops, (t0 + t1) / 2.0);
+                            let seam = if color.a >= 1.0 { 0.5 / rx.max(ry) } else { 0.0 };
+                            ring(ellipse(t1), ellipse((t0 - seam).max(0.0)), color);
+                        }
+                    };
+                    out.push(shape(div()).overflow_hidden().child(canvas(|_, _, _| (), paint).size_full()).into_any_element());
+                }
                 Image::Gradient(g) => {
-                    if let Some(fill) = gradient(g, &current, angle_len) {
-                        out.push(shape(div()).bg(fill).into_any_element());
+                    for ((bx, by, bw, bh), fill) in gradient(g, &current, w, h) {
+                        let near = |a: f32, b: f32| (a - b).abs() < 0.5;
+                        let (left, top, right, bottom) = (near(bx, 0.0), near(by, 0.0), near(bx + bw, w), near(by + bh, h));
+                        let r = |i: usize, touches: bool| px(if touches { radii[i] } else { 0.0 });
+                        let band = div()
+                            .absolute()
+                            .left(px(x + bx))
+                            .top(px(y + by))
+                            .w(px(bw))
+                            .h(px(bh))
+                            .rounded_tl(r(0, top && left))
+                            .rounded_tr(r(1, top && right))
+                            .rounded_br(r(2, bottom && right))
+                            .rounded_bl(r(3, bottom && left))
+                            .opacity(opacity)
+                            .bg(fill);
+                        out.push(band.into_any_element());
                     }
                 }
                 Image::Url(_) => {
@@ -316,19 +585,8 @@ impl Painter<'_> {
             }
         }
 
-        let sides = [
-            (l.border.top, &b.border_top_color),
-            (l.border.right, &b.border_right_color),
-            (l.border.bottom, &b.border_bottom_color),
-            (l.border.left, &b.border_left_color),
-        ];
-        let colors: Vec<Option<Hsla>> = sides
-            .iter()
-            .map(|(width, c)| (*width > 0.0).then(|| hsla(c.resolve_to_absolute(&current))))
-            .collect();
-        let used: Vec<Hsla> = colors.iter().flatten().copied().collect();
-        if let Some(first) = used.first() {
-            if used.iter().all(|c| c == first) || radii.iter().any(|r| *r > 0.0) {
+        if let (false, Some(first)) = (paths, used.first()) {
+            if !multicolor || rounded {
                 out.push(
                     shape(div())
                         .border_color(*first)

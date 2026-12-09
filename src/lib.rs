@@ -64,12 +64,16 @@
 //! block, inline, flex and grid layout, and absolute positioning all come from Blitz and
 //! behave as in a browser.
 //!
-//! Drawn: backgrounds, linear gradients (first and last stop), borders, `border-radius`,
-//! `box-shadow`, `outline`, `opacity`, `overflow` clipping and scrolling, `z-index`,
+//! Drawn: backgrounds, linear and radial gradients, borders, `border-radius` (elliptical
+//! too), `box-shadow`, `outline`, `opacity`, `overflow` clipping and scrolling, `z-index`,
 //! `position: fixed`, `<img>` with `object-fit`, `background-image: url()`, list markers,
 //! and text with its font, weight, style, decorations and shadow. `transition` and
-//! `@keyframes` animations run, sampled at the real clock every frame. Not drawn yet: radial
-//! gradients, transforms, filters, `clip-path` and masks.
+//! `@keyframes` animations run, sampled at the real clock every frame.
+//!
+//! Transforms: `translate` is exact. `rotate` and `scale` turn and scale a box's background
+//! color and borders (enough for a CSS spinner), but its text, images and children only
+//! move with it. A diagonal linear gradient keeps only its first and last stops. Not drawn
+//! yet: filters, `clip-path` and masks.
 //!
 //! # JavaScript
 //!
