@@ -1058,7 +1058,7 @@
     }
     get collapsed() { return this.startContainer === this.endContainer && this.startOffset === this.endOffset; }
     getClientRects() {
-      const n = D.rangeRects(this.startContainer.__id, this.startOffset, this.endContainer.__id, this.endOffset);
+      const n = D.rangeRects(this.startContainer.__id, this.startOffset, this.endContainer.__id, this.endOffset, !!this.__upstream);
       const rects = [];
       for (let i = 0; i < n.length; i += 4) rects.push(domRect(n[i], n[i + 1], n[i + 2], n[i + 3]));
       return rects;
@@ -1454,8 +1454,9 @@
   document.hasFocus = () => H.hasFocus();
   document.createRange = () => new Range();
   document.caretPositionFromPoint = (x, y) => {
-    const [id, offset] = D.caretAt(x, y);
-    return id === undefined ? null : { offsetNode: wrap(id), offset };
+    const [id, offset, upstream] = D.caretAt(x, y);
+    // __upstream (not standard): the point is at the end of a line that wraps at `offset`.
+    return id === undefined ? null : { offsetNode: wrap(id), offset, __upstream: !!upstream };
   };
   globalThis.alert = (m) => console.log("[alert] " + m);
   globalThis.confirm = () => true;

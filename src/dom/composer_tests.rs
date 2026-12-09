@@ -207,3 +207,124 @@ fn composer_is_upgraded_when_created_from_script() {
     parsed.resolve();
     assert_eq!(hc(&parsed, "[Array.isArray(c.value), c.getAttribute('tabindex')]"), json!([true, "3"]), "keeps its own tabindex");
 }
+
+fn pointer(page: &mut Page, x: f32, y: f32, kind: &str, shift: bool) {
+    use blitz_traits::events::{BlitzPointerEvent, BlitzPointerId, MouseEventButton, MouseEventButtons, PointerCoords, PointerDetails};
+    let buttons = if kind == "up" { MouseEventButtons::None } else { MouseEventButtons::Primary };
+    let mut mods = keyboard_types::Modifiers::empty();
+    if shift {
+        mods |= keyboard_types::Modifiers::SHIFT;
+    }
+    let ev = BlitzPointerEvent {
+        id: BlitzPointerId::MOUSE,
+        is_primary: true,
+        coords: PointerCoords { page_x: x, page_y: y, screen_x: x, screen_y: y, client_x: x, client_y: y },
+        button: MouseEventButton::Main,
+        buttons,
+        mods,
+        details: PointerDetails::default(),
+        element: Default::default(),
+        active_pointers: Default::default(),
+    };
+    page.handle(match kind {
+        "down" => UiEvent::PointerDown(ev),
+        "move" => UiEvent::PointerMove(ev),
+        _ => UiEvent::PointerUp(ev),
+    });
+    page.resolve();
+}
+
+fn click(page: &mut Page, x: f32, y: f32, shift: bool) {
+    pointer(page, x, y, "down", shift);
+    pointer(page, x, y, "up", shift);
+}
+
+/// The client point of the caret position `o` in block `b`: [x, y in the middle of the line].
+fn point(page: &Page, b: u32, o: u32) -> (f32, f32) {
+    let r = hc(page, &format!("(() => {{ const [n, off] = c.__toDom({{b:{b},o:{o}}}); const r = document.createRange(); r.setStart(n, off); r.setEnd(n, off); const x = r.getBoundingClientRect(); return [x.x, x.y + x.height / 2]; }})()"));
+    (r[0].as_f64().unwrap() as f32, r[1].as_f64().unwrap() as f32)
+}
+
+fn sel(page: &Page) -> Value {
+    hc(page, "[[c.__sel.anchor.b, c.__sel.anchor.o], [c.__sel.focus.b, c.__sel.focus.o]]")
+}
+
+#[test]
+fn click_places_the_caret_and_draws_it() {
+    let mut page = composer_page("");
+    page.eval("set", "c.value = 'hello world';");
+    page.resolve();
+    let (x, y) = point(&page, 0, 2);
+    click(&mut page, x + 0.5, y, false);
+    assert_eq!(sel(&page), json!([[0, 2], [0, 2]]));
+    assert_eq!(hc(&page, "document.activeElement === c"), json!(true));
+    let caret = hc(&page, "(() => { const k = c.querySelector('.hc-caret').getBoundingClientRect(); return [k.left, k.height > 10]; })()");
+    assert!((caret[0].as_f64().unwrap() as f32 - x).abs() <= 1.0, "{caret} vs {x}");
+    assert_eq!(caret[1], json!(true));
+}
+
+#[test]
+fn drag_shift_click_double_and_triple_click_select() {
+    let mut page = composer_page("");
+    page.eval("set", "c.value = [{type:'paragraph',content:[{text:'one two three'}]},{type:'paragraph',content:[{text:'four'}]}];");
+    page.resolve();
+    let (x0, y0) = point(&page, 0, 0);
+    let (x7, _) = point(&page, 0, 7);
+    pointer(&mut page, x0 + 0.5, y0, "down", false);
+    pointer(&mut page, x7 + 0.5, y0, "move", false);
+    pointer(&mut page, x7 + 0.5, y0, "up", false);
+    assert_eq!(hc(&page, "c.__selectedText()"), json!("one two"), "drag");
+    let (x3, _) = point(&page, 0, 3);
+    click(&mut page, x0 + 0.5, y0, false);
+    click(&mut page, x3 + 0.5, y0, true);
+    assert_eq!(hc(&page, "c.__selectedText()"), json!("one"), "shift-click");
+    let (x5, _) = point(&page, 0, 5);
+    click(&mut page, x5, y0, false);
+    click(&mut page, x5, y0, false);
+    assert_eq!(hc(&page, "c.__selectedText()"), json!("two"), "double-click");
+    click(&mut page, x5, y0, false);
+    assert_eq!(hc(&page, "c.__selectedText()"), json!("one two three"), "triple-click");
+    let (_, y1) = point(&page, 1, 0);
+    pointer(&mut page, x0 + 0.5, y0, "down", false);
+    pointer(&mut page, x0 + 200.0, y1, "move", false);
+    pointer(&mut page, x0 + 200.0, y1, "up", false);
+    assert_eq!(hc(&page, "c.__selectedText()"), json!("one two three\nfour"), "drag across blocks");
+    assert!(hc(&page, "c.querySelectorAll('.hc-selection > div').length").as_u64().unwrap() >= 2);
+}
+
+#[test]
+fn clicking_a_chip_selects_it_whole() {
+    let mut page = composer_page("");
+    page.eval("set", "c.value = [{type:'paragraph',content:[{text:'a '},{chip:{kind:'user',id:'U1',label:'@ana'}},{text:' b'}]}];");
+    page.resolve();
+    let (x, y) = hc(&page, "(() => { const r = c.querySelector('.hc-chip').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()")
+        .as_array()
+        .map(|a| (a[0].as_f64().unwrap() as f32, a[1].as_f64().unwrap() as f32))
+        .unwrap();
+    click(&mut page, x, y, false);
+    assert_eq!(sel(&page), json!([[0, 2], [0, 3]]));
+}
+
+#[test]
+fn click_at_a_wrap_point_lands_on_the_aimed_line() {
+    let mut page = composer_page(r#"style="width: 200px""#);
+    page.eval("set", "c.value = 'x'.repeat(300); c.scrollTop = 0;");
+    page.resolve();
+    let lines = hc(&page, "(() => { const [n] = c.__toDom({b:0,o:0}); const r = document.createRange(); r.setStart(n, 0); r.setEnd(n, 300); return r.getClientRects().map((q) => [q.x, q.y, q.width, q.height]); })()");
+    let line = |i: usize| lines[i].as_array().unwrap().iter().map(|v| v.as_f64().unwrap() as f32).collect::<Vec<_>>();
+    let (l1, l2) = (line(0), line(1));
+    let caret_y = |page: &Page| hc(page, "c.querySelector('.hc-caret').getBoundingClientRect().y").as_f64().unwrap() as f32;
+    click(&mut page, l1[0] + l1[2] - 1.0, l1[1] + l1[3] / 2.0, false);
+    assert_eq!(caret_y(&page), l1[1], "the end of line 1");
+    click(&mut page, l2[0] + 1.0, l2[1] + l2[3] / 2.0, false);
+    assert_eq!(caret_y(&page), l2[1], "the start of line 2");
+}
+
+#[test]
+fn the_caret_scrolls_into_view_in_a_composer_at_max_height() {
+    let mut page = composer_page(r#"style="max-height: 60px""#);
+    page.eval("focus", "c.focus(); c.value = Array.from({ length: 20 }, (_, i) => ({ type: 'paragraph', content: [{ text: 'line ' + i }] }));");
+    page.resolve();
+    assert!(hc(&page, "c.scrollTop").as_f64().unwrap() > 0.0);
+    assert_eq!(hc(&page, "(() => { const k = c.querySelector('.hc-caret').getBoundingClientRect(), r = c.getBoundingClientRect(); return k.top >= r.top && k.bottom <= r.bottom; })()"), json!(true));
+}

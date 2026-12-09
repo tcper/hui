@@ -108,8 +108,9 @@ fn origin(doc: &BaseDocument, root: NodeId) -> Option<(f64, f64, f64)> {
 }
 
 /// The rectangles of the text between two positions, `[x, y, width, height, ...]` in client
-/// coordinates; a collapsed range gives the caret, one rectangle of width 0.
-pub fn range_rects(doc: &BaseDocument, start: (NodeId, usize), end: (NodeId, usize)) -> Vec<f64> {
+/// coordinates; a collapsed range gives the caret, one rectangle of width 0. `upstream` puts
+/// a caret at a line wrap at the end of the first line instead of the start of the next.
+pub fn range_rects(doc: &BaseDocument, start: (NodeId, usize), end: (NodeId, usize), upstream: bool) -> Vec<f64> {
     let (Some((a, from)), Some((b, to))) = (locate(doc, start.0, start.1), locate(doc, end.0, end.1)) else { return vec![] };
     if a.root != b.root {
         return vec![];
@@ -118,7 +119,8 @@ pub fn range_rects(doc: &BaseDocument, start: (NodeId, usize), end: (NodeId, usi
     let Some((ox, oy, k)) = origin(doc, a.root) else { return vec![] };
     let layout = &layout.layout;
     let boxes = if from == to {
-        vec![Cursor::from_byte_index(layout, from, Affinity::Downstream).geometry(layout, 0.0)]
+        let affinity = if upstream { Affinity::Upstream } else { Affinity::Downstream };
+        vec![Cursor::from_byte_index(layout, from, affinity).geometry(layout, 0.0)]
     } else {
         let selection = Selection::new(Cursor::from_byte_index(layout, from, Affinity::Downstream), Cursor::from_byte_index(layout, to, Affinity::Upstream));
         selection.geometry(layout).into_iter().map(|(b, _)| b).collect()
@@ -126,8 +128,9 @@ pub fn range_rects(doc: &BaseDocument, start: (NodeId, usize), end: (NodeId, usi
     boxes.iter().flat_map(|b| [ox + b.x0 * k, oy + b.y0 * k, (b.x1 - b.x0) * k, (b.y1 - b.y0) * k]).collect()
 }
 
-/// The text node and UTF-16 offset nearest a point in client coordinates.
-pub fn caret_at(doc: &BaseDocument, x: f32, y: f32) -> Option<(NodeId, usize)> {
+/// The text node and UTF-16 offset nearest a point in client coordinates, and whether the
+/// point is at the end of a line that wraps there (the caret belongs to that line).
+pub fn caret_at(doc: &BaseDocument, x: f32, y: f32) -> Option<(NodeId, usize, bool)> {
     let hit = doc.hit(x, y)?;
     let root = inline_root(doc, hit.node_id)?;
     let pieces = pieces(doc, root)?;
@@ -144,5 +147,5 @@ pub fn caret_at(doc: &BaseDocument, x: f32, y: f32) -> Option<(NodeId, usize)> {
         .or_else(|| pieces.texts.iter().rev().find(|(_, s, e)| *s <= byte && byte <= *e))?;
     let text = text_of(doc, id)?;
     let within = (byte - start).min(text.len());
-    Some((id, text.get(..within).map_or(0, |s| s.encode_utf16().count())))
+    Some((id, text.get(..within).map_or(0, |s| s.encode_utf16().count()), cursor.affinity() == Affinity::Upstream))
 }

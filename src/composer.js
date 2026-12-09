@@ -301,6 +301,19 @@
     return { doc: d, sel };
   }
 
+  // The selected part of the document, as a document.
+  function fragment(doc, sel) {
+    const [s, e] = order(sel);
+    const out = [];
+    for (let b = s.b; b <= e.b; b++) {
+      const from = b === s.b ? s.o : 0;
+      const to = b === e.b ? e.o : blockLen(doc[b]);
+      const [, rest] = split(doc[b].content, from);
+      out.push({ ...doc[b], content: merge(split(rest, to - from)[0]) });
+    }
+    return out;
+  }
+
   const textOf = (doc) => doc.map((b) => b.content.map((i) => (isChip(i) ? i.chip.label : i.text)).join("")).join("\n");
 
   // Slack's mrkdwn: *bold*, _italic_, ~strike~, `code`, <url|text>, quotes, lists, code blocks.
@@ -391,14 +404,19 @@
       this.__sel = at({ b: 0, o: 0 });
       this.__cache = new Map();
       if (!this.hasAttribute("tabindex")) this.setAttribute("tabindex", "0");
+      this.__caret = make("div", "hc-caret");
+      this.__highlight = make("div", "hc-selection");
+      this.append(this.__highlight, this.__caret);
       this.__render();
+      this.__listen();
+      this.__select(this.__sel);
     }
     get value() { return toValue(this.__doc); }
     set value(v) {
       this.__doc = normalize(v);
       const last = this.__doc.length - 1;
-      this.__sel = at({ b: last, o: blockLen(this.__doc[last]) });
       this.__render();
+      this.__select(at({ b: last, o: blockLen(this.__doc[last]) }));
     }
     get text() { return textOf(this.__doc); }
     get markdown() { return toMarkdown(this.__doc); }
@@ -411,6 +429,188 @@
     get disabled() { return this.hasAttribute("disabled"); }
     set disabled(v) { if (v) this.setAttribute("disabled", ""); else this.removeAttribute("disabled"); }
     get tabIndex() { return +(this.getAttribute("tabindex") ?? 0); }
+    get formats() {
+      const f = stylesAt(this.__doc, this.__sel.focus);
+      const block = this.__doc[this.__sel.focus.b].type;
+      return { bold: !!f.bold, italic: !!f.italic, strike: !!f.strike, code: !!f.code, link: f.link ?? null, block };
+    }
+    __selectedText() { return textOf(fragment(this.__doc, this.__sel)); }
+
+    // A model position as [text node, offset] in the rendered DOM.
+    __toDom(pos) {
+      const el = this.__blocks[pos.b];
+      const items = this.__doc[pos.b].content;
+      const kids = [...el.childNodes];
+      const deep = (n) => { while (n && n.nodeType !== 3) n = n.firstChild; return n; };
+      let acc = 0;
+      for (let i = 0; i < kids.length; i++) {
+        const item = items[i];
+        const t = deep(kids[i]);
+        if (!item) return [t, 0];
+        const n = len(item);
+        // At the end of a run ending in a line break, the caret is on the next line.
+        const endsLine = !isChip(item) && item.text.endsWith("\n") && i + 1 < kids.length;
+        if (pos.o < acc + n || (pos.o === acc + n && !endsLine)) {
+          if (isChip(item)) return [t, pos.o === acc ? 0 : t.length];
+          return [t, pos.o - acc];
+        }
+        acc += n;
+      }
+      const t = deep(kids[kids.length - 1]);
+      return [t, t.length];
+    }
+
+    // A DOM position (from caretPositionFromPoint) as a model position, or null.
+    __fromDom(node, offset) {
+      let child = node, el = node.parentNode;
+      while (el && !this.__blocks.includes(el)) {
+        child = el;
+        el = el.parentNode;
+      }
+      if (!el) return null;
+      const b = this.__blocks.indexOf(el);
+      const items = this.__doc[b].content;
+      const k = [...el.childNodes].indexOf(child);
+      let acc = 0;
+      for (let i = 0; i < k && i < items.length; i++) acc += len(items[i]);
+      const item = items[k];
+      if (!item) return { b, o: acc };
+      if (isChip(item)) return { b, o: acc + (offset > node.length / 2 ? 1 : 0) };
+      return { b, o: acc + Math.min(offset, item.text.length) };
+    }
+
+    // A position at a line wrap can show at the end of the upper line (`up`) or the start
+    // of the lower one.
+    __hitAt(x, y) {
+      const hit = document.caretPositionFromPoint(x, y);
+      const pos = hit && this.contains(hit.offsetNode) && this.__fromDom(hit.offsetNode, hit.offset);
+      return pos ? (hit.__upstream ? { ...pos, up: true } : pos) : null;
+    }
+
+    // The model position nearest a client point: the text under it, or else the nearest
+    // block, with the point moved inside it.
+    __posAt(x, y) {
+      const pos = this.__hitAt(x, y);
+      if (pos) return pos;
+      let best = 0, distance = Infinity;
+      this.__blocks.forEach((el, b) => {
+        const r = el.getBoundingClientRect();
+        const d = y < r.top ? r.top - y : y > r.bottom ? y - r.bottom : 0;
+        if (d < distance) { distance = d; best = b; }
+      });
+      const r = this.__blocks[best].getBoundingClientRect();
+      return this.__hitAt(Math.min(Math.max(x, r.left + 1), r.right - 1), Math.min(Math.max(y, r.top + 1), r.bottom - 1)) || { b: best, o: y > r.bottom ? blockLen(this.__doc[best]) : 0 };
+    }
+
+    __rangeRects(from, to) {
+      const [a, ao] = this.__toDom(from);
+      const [b, bo] = this.__toDom(to);
+      const r = document.createRange();
+      r.setStart(a, ao);
+      r.setEnd(b, bo);
+      r.__upstream = !!from.up && cmp(from, to) === 0;
+      return r.getClientRects();
+    }
+
+    // Sets the selection, draws the caret and highlight, keeps the caret in view.
+    __select(sel) {
+      this.__sel = sel;
+      this.__draw();
+      const key = JSON.stringify(this.formats);
+      if (key !== this.__formatsKey) {
+        this.__formatsKey = key;
+        this.dispatchEvent(new Event("formatchange"));
+      }
+    }
+
+    __draw() {
+      const host = this.getBoundingClientRect();
+      const cs = getComputedStyle(this);
+      const left = host.left + (parseFloat(cs.borderLeftWidth) || 0) - this.scrollLeft;
+      const top = host.top + (parseFloat(cs.borderTopWidth) || 0) - this.scrollTop;
+      const place = (el, r, width) => {
+        el.style.left = r.left - left + "px";
+        el.style.top = r.top - top + "px";
+        el.style.width = (width ?? r.width) + "px";
+        el.style.height = r.height + "px";
+      };
+      const sel = this.__sel;
+      const caret = this.__rangeRects(sel.focus, sel.focus)[0];
+      const focused = document.activeElement === this;
+      this.__caret.style.display = caret && focused && collapsed(sel) && this.__caretOn !== false ? "block" : "none";
+      if (caret) place(this.__caret, caret, 2);
+      const [s, e] = order(sel);
+      const rects = [];
+      for (let b = s.b; b <= e.b && !collapsed(sel); b++) {
+        const from = { b, o: b === s.b ? s.o : 0 };
+        const to = { b, o: b === e.b ? e.o : blockLen(this.__doc[b]) };
+        rects.push(...(from.o === to.o ? this.__rangeRects(from, from).map((r) => ({ ...r, width: 4 })) : this.__rangeRects(from, to)));
+      }
+      this.__highlight.replaceChildren(...rects.map((r) => { const d = make("div"); place(d, r); return d; }));
+      if (caret) {
+        const y = caret.top - top, view = this.clientHeight;
+        if (y < this.scrollTop) this.scrollTop = y;
+        else if (y + caret.height > this.scrollTop + view) this.scrollTop = y + caret.height - view;
+      }
+    }
+
+    // The caret blinks while the composer has focus; any input shows it again.
+    __blink() {
+      clearTimeout(this.__blinkTimer);
+      this.__caretOn = true;
+      this.__draw();
+      const tick = () => {
+        if (document.activeElement !== this) return;
+        this.__caretOn = !this.__caretOn;
+        this.__caret.style.display = this.__caretOn && collapsed(this.__sel) ? "block" : "none";
+        this.__blinkTimer = setTimeout(tick, 530);
+      };
+      this.__blinkTimer = setTimeout(tick, 530);
+    }
+
+    __listen() {
+      this.addEventListener("focus", () => this.__blink());
+      this.addEventListener("blur", () => { clearTimeout(this.__blinkTimer); this.__draw(); });
+      let lastDown = 0, lastX = 0, lastY = 0, clicks = 0, dragging = false;
+      const move = (e) => {
+        if (dragging) this.__select({ anchor: this.__sel.anchor, focus: this.__posAt(e.clientX, e.clientY) });
+      };
+      const up = () => {
+        dragging = false;
+        document.removeEventListener("pointermove", move);
+        document.removeEventListener("pointerup", up);
+      };
+      // Blitz's default click handling would move focus off the composer.
+      for (const type of ["pointerup", "mouseup", "click"]) this.addEventListener(type, (e) => e.preventDefault());
+      this.addEventListener("pointerdown", (e) => {
+        if (this.disabled) return;
+        // The composer places the caret and keeps focus itself.
+        e.preventDefault();
+        const now = Date.now();
+        clicks = now - lastDown < 400 && Math.abs(e.clientX - lastX) < 5 && Math.abs(e.clientY - lastY) < 5 ? clicks + 1 : 1;
+        [lastDown, lastX, lastY] = [now, e.clientX, e.clientY];
+        if (document.activeElement !== this) this.focus();
+        const pos = this.__posAt(e.clientX, e.clientY);
+        const text = blockText(this.__doc[pos.b]);
+        const hit = document.caretPositionFromPoint(e.clientX, e.clientY);
+        const chip = hit && hit.offsetNode.parentNode?.classList?.contains("hc-chip");
+        if (clicks >= 3) this.__select({ anchor: { b: pos.b, o: 0 }, focus: { b: pos.b, o: text.length } });
+        else if (clicks === 2) {
+          const start = wordStart(text, wordEnd(text, pos.o));
+          this.__select({ anchor: { b: pos.b, o: start }, focus: { b: pos.b, o: wordEnd(text, start) } });
+        } else if (chip) {
+          const start = this.__fromDom(hit.offsetNode, 0);
+          this.__select({ anchor: start, focus: { b: start.b, o: start.o + 1 } });
+        } else if (e.shiftKey) this.__select({ anchor: this.__sel.anchor, focus: pos });
+        else this.__select(at(pos));
+        this.__blink();
+        if (clicks === 1 && !chip) {
+          dragging = true;
+          document.addEventListener("pointermove", move);
+          document.addEventListener("pointerup", up);
+        }
+      });
+    }
     set tabIndex(v) { this.setAttribute("tabindex", String(v)); }
 
     // Rebuilds the children from the document. A block whose content is unchanged keeps
@@ -466,6 +666,6 @@
     normalize, toValue, blockLen, blockText, stylesAt, typingStyles, textOf, toMarkdown,
     graphemeStart, graphemeEnd, wordStart, wordEnd, order, collapsed, cmp,
     deleteRange, insertText, insertLineBreak, insertChip, deleteBackward, deleteForward,
-    splitBlock, toggleStyle, setLink, setBlock, indent,
+    splitBlock, toggleStyle, setLink, setBlock, indent, fragment,
   };
 })();

@@ -61,6 +61,9 @@ hui-composer code { padding: 0 2px; border: 1px solid #e0e0e0; border-radius: 3p
 hui-composer a { color: #1264a3; text-decoration: underline; }
 hui-composer .hc-chip { border-radius: 3px; background: #e8f5fa; color: #1264a3; }
 hui-composer .hc-placeholder { position: absolute; top: 8px; left: 10px; color: #999; pointer-events: none; }
+hui-composer .hc-caret { position: absolute; width: 2px; background: #1d1c1d; pointer-events: none; }
+hui-composer .hc-selection { position: absolute; left: 0; top: 0; pointer-events: none; }
+hui-composer .hc-selection > div { position: absolute; background: rgba(17, 100, 163, 0.25); }
 "#;
 
 thread_local! {
@@ -323,15 +326,15 @@ fn bind<'js>(ctx: &Ctx<'js>, doc: &SharedDoc, open_select: &Rc<Cell<Option<NodeI
         d.scroll_into_view(nid(id), behavior, pos(&block, P::Start), pos(&inline, P::Nearest));
     });
     native!("observeResize", |d, id: f64, on: bool| if on { d.observe_resize(nid(id)) } else { d.unobserve_resize(nid(id)) });
-    native!("rangeRects", |d, start: f64, start_offset: f64, end: f64, end_offset: f64| {
+    native!("rangeRects", |d, start: f64, start_offset: f64, end: f64, end_offset: f64, upstream: bool| {
         d.handle_messages();
         d.resolve(ANIM_TIME.get());
-        crate::geometry::range_rects(d, (nid(start), start_offset as usize), (nid(end), end_offset as usize))
+        crate::geometry::range_rects(d, (nid(start), start_offset as usize), (nid(end), end_offset as usize), upstream)
     });
     native!("caretAt", |d, x: f64, y: f64| {
         d.handle_messages();
         d.resolve(ANIM_TIME.get());
-        crate::geometry::caret_at(d, x as f32, y as f32).map_or(vec![], |(id, offset)| vec![jid(id), offset as f64])
+        crate::geometry::caret_at(d, x as f32, y as f32).map_or(vec![], |(id, offset, upstream)| vec![jid(id), offset as f64, f64::from(u8::from(upstream))])
     });
     native!("value", |d, id: f64| {
         let el = d.get_node(nid(id)).and_then(|n| n.element_data());
