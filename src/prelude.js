@@ -237,6 +237,7 @@
         return String(max < min ? min : min + (max - min) / 2);
       }
       if (this.localName === "input" && isToggle(this)) return this.getAttribute("value") ?? "on";
+      if (this.localName === "input" && this.type === "file") return this.__files?.length ? "C:\\fakepath\\" + this.__files[0].name : "";
       return D.value(this.__id);
     }
     set value(v) {
@@ -245,6 +246,7 @@
       if (this.localName === "option" || isToggle(this)) { this.setAttribute("value", v); return; }
       D.setValue(this.__id, v);
     }
+    get files() { return this.localName === "input" && this.type === "file" ? this.__files ?? fileList([]) : undefined; }
     get defaultValue() { return this.localName === "textarea" ? this.textContent : this.getAttribute("value") ?? ""; }
     set defaultValue(v) { this.localName === "textarea" ? (this.textContent = v) : this.setAttribute("value", v); }
     get defaultChecked() { return this.hasAttribute("checked"); }
@@ -405,6 +407,12 @@
     const target = wrap(path[0]);
     const ctl = control(target);
     if (ctl?.disabled) return 1;
+    const fileInput = target.closest('input[type="file"]');
+    if (fileInput) {
+      const flags = run(path, event);
+      if (!event.defaultPrevented && !fileInput.disabled) H.pickFiles(fileInput.__id, fileInput.hasAttribute("multiple"));
+      return flags | 1;
+    }
     const toggle = isToggle(ctl) ? ctl : null;
     let group = [], before = [];
     if (toggle) {
@@ -767,13 +775,14 @@
       if (!form) return;
       for (const el of form.elements) {
         if (!el.name || el.disabled || el.localName === "fieldset" || el.localName === "output") continue;
-        if ((el.localName === "button" || /^(submit|button|reset|image|file)$/.test(el.type)) && el !== submitter) continue;
+        if ((el.localName === "button" || /^(submit|button|reset|image)$/.test(el.type)) && el !== submitter) continue;
+        if (el.type === "file") { for (const f of el.files) this.append(el.name, f); continue; }
         if (isToggle(el) && !el.checked) continue;
         if (el.localName === "select") { for (const o of el.selectedOptions) this.append(el.name, o.value); continue; }
         this.append(el.name, el.value);
       }
     }
-    append(k, v) { this.__l.push([String(k), String(v)]); }
+    append(k, v) { this.__l.push([String(k), v instanceof Blob ? v : String(v)]); }
     get(k) { return this.__l.find((e) => e[0] === k)?.[1] ?? null; }
     getAll(k) { return this.__l.filter((e) => e[0] === k).map((e) => e[1]); }
     has(k) { return this.__l.some((e) => e[0] === k); }
@@ -870,8 +879,59 @@
   };
   globalThis.TextDecoder = class TextDecoder {
     get encoding() { return "utf-8"; }
-    decode(b) { return b ? decodeURIComponent(escape(String.fromCharCode(...new Uint8Array(b.buffer ?? b)))) : ""; }
+    decode(b) {
+      if (!b) return "";
+      const u = b instanceof ArrayBuffer ? new Uint8Array(b) : new Uint8Array(b.buffer, b.byteOffset, b.byteLength);
+      let s = "";
+      for (let i = 0; i < u.length; i += 8192) s += String.fromCharCode.apply(null, u.subarray(i, i + 8192));
+      try { return decodeURIComponent(globalThis.escape(s)); } catch { return s; }
+    }
   };
+
+  const bytesOf = (p) =>
+    p instanceof Blob ? p.__data()
+    : p instanceof ArrayBuffer ? new Uint8Array(p)
+    : ArrayBuffer.isView(p) ? new Uint8Array(p.buffer, p.byteOffset, p.byteLength)
+    : new TextEncoder().encode(String(p));
+  class Blob {
+    constructor(parts = [], opts = {}) {
+      const chunks = parts.map(bytesOf);
+      this.__bytes = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
+      let at = 0;
+      for (const c of chunks) { this.__bytes.set(c, at); at += c.length; }
+      this.type = opts.type ? String(opts.type).toLowerCase() : "";
+    }
+    __data() { return this.__bytes; }
+    get size() { return this.__data().length; }
+    async arrayBuffer() { return this.__data().slice().buffer; }
+    async bytes() { return this.__data().slice(); }
+    async text() { return new TextDecoder().decode(this.__data()); }
+    slice(start, end, type) { return new Blob([this.__data().slice(start, end)], { type }); }
+  }
+  class File extends Blob {
+    constructor(parts, name, opts = {}) {
+      super(parts, opts);
+      this.name = String(name);
+      this.lastModified = opts.lastModified ?? Date.now();
+    }
+  }
+  const mimeTypes = { txt: "text/plain", md: "text/markdown", csv: "text/csv", json: "application/json", html: "text/html", css: "text/css", js: "text/javascript", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", svg: "image/svg+xml", pdf: "application/pdf", zip: "application/zip" };
+  const fileList = (files) => Object.assign(files, { item: (i) => files[i] ?? null });
+  const pickedFile = (path, size, lastModified) => {
+    const name = path.split("/").pop();
+    const file = new File([], name, { type: mimeTypes[name.split(".").pop().toLowerCase()] ?? "", lastModified });
+    let bytes = null;
+    file.__data = () => (bytes ??= H.readFile(path) ?? new Uint8Array());
+    Object.defineProperty(file, "size", { value: size });
+    return file;
+  };
+  globalThis.__filesChosen = (id, paths, sizes, mtimes) => {
+    const input = wrap(id);
+    input.__files = fileList(paths.map((p, i) => pickedFile(p, sizes[i], mtimes[i])));
+    fireOn(input, "input");
+    fireOn(input, "change");
+  };
+  Object.assign(globalThis, { Blob, File });
   globalThis.structuredClone ??= (v) => (v === undefined ? v : JSON.parse(JSON.stringify(v)));
 
   globalThis.navigator = { userAgent: "hui", language: "en-US", languages: ["en-US"], platform: "", onLine: true, hardwareConcurrency: 4, clipboard: { writeText: async () => {}, readText: async () => "" } };

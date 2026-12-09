@@ -107,6 +107,7 @@
 //! | Network | `fetch` for app files (`fetch("data.json")`) and `http(s)` URLs, `Response`, `Headers` |
 //! | Storage | `localStorage` (saved under `~/.hui/storage`), `sessionStorage` |
 //! | Navigation | `location.hash` with `hashchange`, `history.pushState`, `popstate`, `URL`, `URLSearchParams` |
+//! | Files | `<input type="file">` opens the system file picker; `input.files`, `File`, `Blob` (`text()`, `arrayBuffer()`, `bytes()`, `slice()`), and files in `FormData`. Scripts can read only the files the user picked. |
 //! | Other | `performance.now`, `TextEncoder`, `TextDecoder`, `atob`, `btoa`, `structuredClone`, `matchMedia`, `navigator` |
 //!
 //! Files are served from the app root as `hui://app/`, so `/assets/x.js` and `./x.js` both
@@ -622,6 +623,18 @@ impl Render for View {
         let size = window.viewport_size();
         self.page.set_viewport(f32::from(size.width) as u32, f32::from(size.height) as u32, window.scale_factor());
         self.page.resolve();
+        if let Some((input, multiple)) = self.page.pick_files.take() {
+            let picked = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple, prompt: None });
+            cx.spawn(async move |this, cx| {
+                if let Ok(Ok(Some(paths))) = picked.await {
+                    let _ = this.update(cx, |view, cx| {
+                        view.page.choose_files(input, paths);
+                        cx.notify();
+                    });
+                }
+            })
+            .detach();
+        }
         match self.page.next_wake() {
             Some(at) if self.wake.as_ref().is_none_or(|(t, _)| *t != at) => {
                 let delay = at.saturating_duration_since(Instant::now());

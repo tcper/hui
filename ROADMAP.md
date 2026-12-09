@@ -179,7 +179,8 @@ label holds a control Blitz does not handle (such as a range input), so hui does
 activation itself and skips Blitz's.
 
 Not checked: IME with a real input method (the GPUI glue is built, Blitz's side is tested),
-`<select multiple>` lists, and the date, color and file inputs.
+`<select multiple>` lists, and the date and color inputs. (File inputs were added after
+phase 5: they open GPUI's system file picker, and scripts can read only picked files.)
 
 The original plan for this phase:
 

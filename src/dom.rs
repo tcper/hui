@@ -7,8 +7,10 @@ use blitz_traits::events::{DomEvent, DomEventData, EventState, UiEvent};
 use blitz_traits::shell::{ColorScheme, Viewport};
 use crate::files::{BASE_URL, FileProvider, Files, ModuleLoader};
 use rquickjs::{
-    CatchResultExt, CaughtError, Context as JsContext, Ctx, Function, Module, Object, Runtime, Value, qjs,
+    CatchResultExt, CaughtError, Context as JsContext, Ctx, Function, Module, Object, Runtime, TypedArray, Value, qjs,
 };
+use std::collections::HashSet;
+use std::path::Path;
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 use std::{cell::Cell, cell::RefCell, fs, path::PathBuf, ptr, rc::Rc};
@@ -29,6 +31,7 @@ select {
     vertical-align: middle;
 }
 select:focus { outline: 2px solid #4D90FE; }
+input[type="file"] > label { margin-left: 6px; }
 input[type="range"] { display: inline-block; width: 130px; height: 18px; vertical-align: middle; border: 0; background: transparent; }
 "#;
 
@@ -411,8 +414,29 @@ pub struct Page {
     fetches: Rc<Cell<usize>>,
     /// The `<select>` whose option list should be shown, set when JS opens one.
     pub open_select: Rc<Cell<Option<NodeId>>>,
+    /// A file `<input>` waiting for the user to pick files, and whether it takes several.
+    pub pick_files: Rc<Cell<Option<(NodeId, bool)>>>,
+    /// The files the user picked. Page scripts can read these and no others.
+    picked: Rc<RefCell<HashSet<PathBuf>>>,
     js: JsContext,
     _rt: Runtime,
+}
+
+fn bind_files<'js>(ctx: &Ctx<'js>, pick: &Rc<Cell<Option<(NodeId, bool)>>>, picked: &Rc<RefCell<HashSet<PathBuf>>>) -> rquickjs::Result<()> {
+    let host: Object = ctx.globals().get("__host")?;
+    let pick = pick.clone();
+    host.set("pickFiles", Function::new(ctx.clone(), move |id: f64, multiple: bool| pick.set(Some((nid(id), multiple))))?)?;
+    let picked = picked.clone();
+    host.set(
+        "readFile",
+        Function::new(ctx.clone(), move |ctx: Ctx<'js>, path: String| -> rquickjs::Result<Option<TypedArray<'js, u8>>> {
+            if !picked.borrow().contains(Path::new(&path)) {
+                return Ok(None);
+            }
+            fs::read(&path).ok().map(|bytes| TypedArray::new(ctx, bytes)).transpose()
+        })?,
+    )?;
+    Ok(())
 }
 
 fn bind_host<'js>(
@@ -516,12 +540,14 @@ impl Page {
         let (fetch_tx, fetch_rx) = mpsc::channel();
         let fetches = Rc::new(Cell::new(0));
         let open_select = Rc::new(Cell::new(None));
+        let (pick_files, picked) = (Rc::new(Cell::new(None)), Rc::new(RefCell::new(HashSet::new())));
         js.with(|ctx| {
             bind(&ctx, &doc, &open_select)?;
-            bind_host(&ctx, &files, &timers, &fetch_tx, &fetches, storage_key)
+            bind_host(&ctx, &files, &timers, &fetch_tx, &fetches, storage_key)?;
+            bind_files(&ctx, &pick_files, &picked)
         })
         .map_err(|e| e.to_string())?;
-        let mut page = Page { doc, errors: vec![], title, timers, fetch_rx, fetches, open_select, js, _rt: rt };
+        let mut page = Page { doc, errors: vec![], title, timers, fetch_rx, fetches, open_select, pick_files, picked, js, _rt: rt };
         page.eval("prelude.js", PRELUDE);
         for (src, inline, module) in classic.into_iter().chain(deferred) {
             let (name, code) = match src {
@@ -598,6 +624,35 @@ impl Page {
     /// Selects option `index` of `select`, sending `input` and `change` when it changes.
     pub fn choose_option(&mut self, select: NodeId, index: usize) {
         self.call("__chooseOption", (jid(select), index as u32));
+    }
+
+    /// Gives a file `<input>` the files the user picked, sending `input` and `change`.
+    pub fn choose_files(&mut self, input: NodeId, paths: Vec<PathBuf>) {
+        let name = |p: &PathBuf| p.file_name().unwrap_or_default().to_string_lossy().to_string();
+        let label = match paths.as_slice() {
+            [] => "No Files Selected".to_string(),
+            [one] => name(one),
+            many => format!("{} Files Selected", many.len()),
+        };
+        {
+            let mut doc = self.doc.borrow_mut();
+            let text = doc.get_node(input).and_then(|n| doc.get_node(*n.children.get(1)?)?.children.first().copied());
+            if let Some(text) = text {
+                doc.mutate().set_node_text(text, &label);
+            }
+            if let Some(el) = doc.get_node_mut(input).and_then(|n| n.element_data_mut()) {
+                el.special_data = blitz_dom::node::SpecialElementData::FileInput(paths.clone().into());
+            }
+        }
+        self.picked.borrow_mut().extend(paths.iter().cloned());
+        let meta: Vec<fs::Metadata> = paths.iter().filter_map(|p| fs::metadata(p).ok()).collect();
+        let sizes: Vec<f64> = meta.iter().map(|m| m.len() as f64).collect();
+        let mtimes: Vec<f64> = meta
+            .iter()
+            .map(|m| m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0.0, |d| d.as_millis() as f64))
+            .collect();
+        let paths: Vec<String> = paths.iter().map(|p| p.to_string_lossy().to_string()).collect();
+        self.call("__filesChosen", (jid(input), paths, sizes, mtimes));
     }
 
     /// When the page next needs to run without user input, if ever.
@@ -975,6 +1030,39 @@ mod tests {
         assert_eq!(js(&page, "document.getElementById('t').getBoundingClientRect().width"), "200");
         page.resolve_at(13.0);
         assert_eq!((width(&page, "t"), width(&page, "a")), (300.0, 400.0));
+    }
+
+    #[test]
+    fn file_input_opens_the_picker_and_reads_only_picked_files() {
+        let dir = std::env::temp_dir().join(format!("hui-files-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (notes, other) = (dir.join("notes.txt"), dir.join("secret.txt"));
+        std::fs::write(&notes, "héllo hui").unwrap();
+        std::fs::write(&other, "no").unwrap();
+        let html = r#"<form><input type="file" id="f" name="doc" multiple></form><p id="out"></p>
+            <script>
+              const f = document.getElementById("f");
+              f.addEventListener("change", async () => {
+                const file = f.files[0];
+                const data = new FormData(f.form);
+                document.getElementById("out").textContent =
+                  [file.name, file.size, file.type, await file.text(), data.get("doc") === file].join("|");
+              });
+            </script>"#;
+        let mut page = Page::load(html, Files::Embedded(vec![]), "test").unwrap();
+        click(&mut page, "#f");
+        let input = page.doc.borrow().get_element_by_id("f").unwrap();
+        assert_eq!(page.pick_files.take(), Some((input, true)));
+        page.choose_files(input, vec![notes.clone()]);
+        settle(&mut page);
+        assert_eq!(text(&page, "#out"), "notes.txt|10|text/plain|héllo hui|true");
+        assert_eq!(js(&page, "new TextDecoder().decode(new TextEncoder().encode('你好 ü'))"), "你好 ü");
+        assert_eq!(js(&page, "document.getElementById('f').value"), "C:\\fakepath\\notes.txt");
+        assert!(text(&page, "#f").contains("notes.txt"), "the input shows the file name");
+        let read = |p: &std::path::Path| js(&page, &format!("String(__host.readFile({:?}))", p.to_str().unwrap()));
+        assert_eq!(read(&other), "undefined", "scripts cannot read files the user did not pick");
+        assert_eq!(read(&notes), "104,195,169,108,108,111,32,104,117,105");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     fn js(page: &Page, expr: &str) -> String {

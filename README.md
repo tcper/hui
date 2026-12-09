@@ -164,7 +164,7 @@ main.js ──▶ QuickJS ◀──── capture / target / bubble ── Blitz
 - **DOM:** finding (`querySelector`, `closest`), tree changes (`createElement`, `append`, `insertBefore`, `remove`, `cloneNode`), content (`textContent`, `innerHTML`), attributes (`classList`, `dataset`, `style`), forms (`value`, `checked`, `focus`), and layout (`getBoundingClientRect`).
 - **Events:** capture, target and bubble phases, `preventDefault`, `stopPropagation`, `once`, inline `on*` handlers and `on*` properties, and mouse, click, keyboard, `input`, `change`, focus and blur events.
 - **Web APIs:** timers, `requestAnimationFrame`, promises, `<script type="module">`, `<link rel="stylesheet">`, `fetch` (app files and http), `localStorage`, `location.hash` and `history`.
-- **Forms:** text, password, select (with a popup list), radio, checkbox, textarea and range inputs, labels, Tab focus, `submit` and `reset` with `required` checks, `FormData`, and IME text input.
+- **Forms:** text, password, select (with a popup list), radio, checkbox, textarea, range and file inputs (with the system file picker), labels, Tab focus, `submit` and `reset` with `required` checks, `FormData`, and IME text input.
 - **Frameworks:** Preact, Vue 3 and React 18 browser builds, tested by typing and clicking through each example.
 
 <img src="https://raw.githubusercontent.com/tcper/hui/main/docs/login.png" alt="The login example: email, masked password, role select, plan radios, a checked remember-me box with green label, a two-line bio and an experience slider" width="450">
@@ -214,6 +214,8 @@ Issues and pull requests are welcome.
 
 ### Unreleased
 
+- `<input type="file">` opens the system file picker. `File`, `Blob` and files in `FormData`; scripts can read only the files the user picked.
+- `TextDecoder` now decodes non-ASCII UTF-8 correctly.
 - Drawing: radial gradients, linear gradients with any number of stops, transforms, elliptical corners, and rounded borders with a color per side.
 
 ### 0.3.0
