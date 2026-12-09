@@ -234,8 +234,45 @@
     }
     get offsetWidth() { return this.getBoundingClientRect().width; }
     get offsetHeight() { return this.getBoundingClientRect().height; }
-    get clientWidth() { return this.offsetWidth; }
-    get clientHeight() { return this.offsetHeight; }
+    get scrollTop() { return D.scrollState(this.__id)[0]; }
+    set scrollTop(v) { D.scrollTo(this.__id, this.scrollLeft, +v || 0, false); }
+    get scrollLeft() { return D.scrollState(this.__id)[1]; }
+    set scrollLeft(v) { D.scrollTo(this.__id, +v || 0, this.scrollTop, false); }
+    get scrollHeight() { return D.scrollState(this.__id)[2]; }
+    get scrollWidth() { return D.scrollState(this.__id)[3]; }
+    get clientHeight() { return D.scrollState(this.__id)[4]; }
+    get clientWidth() { return D.scrollState(this.__id)[5]; }
+    scrollTo(x, y) {
+      const o = typeof x === "object" && x ? x : { left: x, top: y };
+      D.scrollTo(this.__id, o.left ?? this.scrollLeft, o.top ?? this.scrollTop, o.behavior === "smooth");
+    }
+    scroll(x, y) { this.scrollTo(x, y); }
+    scrollBy(x, y) {
+      const o = typeof x === "object" && x ? x : { left: x, top: y };
+      this.scrollTo({ left: this.scrollLeft + (+o.left || 0), top: this.scrollTop + (+o.top || 0), behavior: o.behavior });
+    }
+    scrollIntoView(arg = true) {
+      const o = typeof arg === "object" && arg ? arg : { block: arg === false ? "end" : "start" };
+      const [block, inline] = [o.block ?? "start", o.inline ?? "nearest"];
+      const shift = (pos, start, size, view, how) =>
+        how === "start" ? start - view
+        : how === "end" ? start + size - (view + pos)
+        : how === "center" ? start + size / 2 - (view + pos / 2)
+        : start < view || size > pos ? start - view
+        : start + size > view + pos ? start + size - (view + pos) : 0;
+      // Blitz scrolls only the page, so scroll each scrollable ancestor first.
+      for (let p = this.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
+        if (!clips(p) || (p.scrollHeight <= p.clientHeight && p.scrollWidth <= p.clientWidth)) continue;
+        const r = this.getBoundingClientRect(), c = p.getBoundingClientRect(), cs = getComputedStyle(p);
+        const top = c.top + (parseFloat(cs.borderTopWidth) || 0), left = c.left + (parseFloat(cs.borderLeftWidth) || 0);
+        p.scrollTo({
+          top: p.scrollTop + shift(p.clientHeight, r.top, r.height, top, block),
+          left: p.scrollLeft + shift(p.clientWidth, r.left, r.width, left, inline),
+          behavior: o.behavior,
+        });
+      }
+      D.scrollIntoView(this.__id, block, inline, o.behavior === "smooth");
+    }
     get value() {
       if (this.localName === "select") { const o = this.options[this.selectedIndex]; return o ? o.value : ""; }
       if (this.localName === "option") return this.getAttribute("value") ?? this.textContent.trim();
@@ -536,6 +573,8 @@
     const target = wrap(path[0]);
     const ctl = control(target);
     if (type === "input" && isToggle(target)) return 0;
+    if (type === "resize") return resized(target, detail), 0;
+    if (type === "scroll" && target.__id === document.documentElement?.__id) return run([root], event);
     if (type === "click") return activate(path, event);
     if (ctl?.disabled && /^(mouse|pointer)(down|up)$|^dblclick$/.test(type)) return 1;
     if (type === "pointerdown" && ctl?.type === "range") {
@@ -1125,11 +1164,117 @@
   globalThis.navigator = { userAgent: "hui", language: "en-US", languages: ["en-US"], platform: "", onLine: true, hardwareConcurrency: 4, clipboard: { writeText: async () => {}, readText: async () => "" } };
   globalThis.matchMedia = (query) => ({ matches: false, media: query, onchange: null, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} });
   class NoopObserver { constructor(cb) { this.cb = cb; } observe() {} unobserve() {} disconnect() {} takeRecords() { return []; } }
-  Object.assign(globalThis, { MutationObserver: NoopObserver, ResizeObserver: NoopObserver, IntersectionObserver: NoopObserver });
-  Object.defineProperty(globalThis, "innerWidth", { get: () => document.documentElement?.getBoundingClientRect().width ?? 0 });
-  Object.defineProperty(globalThis, "innerHeight", { get: () => document.documentElement?.getBoundingClientRect().height ?? 0 });
+
+  // Blitz watches sizes during layout and queues a `resize` event per changed element;
+  // __dispatch hands those here, and each observer gets its entries in one callback.
+  const sizeWatchers = new Map();
+  let sizeQueue = null;
+  const resized = (el, { borderBox: [bw, bh], contentBox: [cw, ch] }) => {
+    const box = (w, h) => [{ inlineSize: w, blockSize: h }];
+    const entry = {
+      target: el,
+      contentRect: { x: 0, y: 0, top: 0, left: 0, width: cw, height: ch, right: cw, bottom: ch },
+      contentBoxSize: box(cw, ch), borderBoxSize: box(bw, bh), devicePixelContentBoxSize: box(cw, ch),
+    };
+    for (const ro of sizeWatchers.get(el.__id) ?? []) {
+      if (!sizeQueue) { sizeQueue = new Map(); queueMicrotask(() => { const q = sizeQueue; sizeQueue = null; q.forEach((list, ro) => ro.__cb(list, ro)); }); }
+      if (!sizeQueue.has(ro)) sizeQueue.set(ro, []);
+      sizeQueue.get(ro).push(entry);
+    }
+  };
+  class ResizeObserver {
+    constructor(cb) { this.__cb = cb; this.__targets = new Set(); }
+    observe(el) {
+      if (this.__targets.has(el.__id)) return;
+      this.__targets.add(el.__id);
+      if (!sizeWatchers.has(el.__id)) sizeWatchers.set(el.__id, new Set());
+      sizeWatchers.get(el.__id).add(this);
+      D.observeResize(el.__id, true);
+    }
+    unobserve(el) {
+      if (!this.__targets.delete(el.__id)) return;
+      sizeWatchers.get(el.__id)?.delete(this);
+      D.observeResize(el.__id, false);
+    }
+    disconnect() { for (const id of [...this.__targets]) this.unobserve(wrap(id)); }
+  }
+
+  // Intersections are computed from layout after every frame: the target's box, clipped by
+  // each ancestor that clips its overflow, against the root (or the viewport) grown by
+  // rootMargin. ponytail: walks ancestors per target per frame; cache if pages watch thousands.
+  const watching = new Set();
+  const rectOf = (x, y, w, h) => ({ x, y, left: x, top: y, width: w, height: h, right: x + w, bottom: y + h });
+  const clip = (a, b) => {
+    const x = Math.max(a.left, b.left), y = Math.max(a.top, b.top);
+    const r = Math.min(a.right, b.right), btm = Math.min(a.bottom, b.bottom);
+    return r >= x && btm >= y ? rectOf(x, y, r - x, btm - y) : null;
+  };
+  const clips = (el) => { const cs = getComputedStyle(el); return cs.overflowX !== "visible" || cs.overflowY !== "visible"; };
+  const viewport = () => rectOf(0, 0, innerWidth, innerHeight);
+  class IntersectionObserver {
+    constructor(cb, opts = {}) {
+      this.__cb = cb;
+      this.root = opts.root ?? null;
+      this.rootMargin = opts.rootMargin ?? "0px";
+      const t = opts.threshold ?? 0;
+      this.thresholds = (Array.isArray(t) ? t : [t]).map(Number).sort((a, b) => a - b);
+      this.__targets = new Map();
+      this.__records = [];
+    }
+    observe(el) { if (!this.__targets.has(el)) this.__targets.set(el, null); watching.add(this); }
+    unobserve(el) { this.__targets.delete(el); if (!this.__targets.size) watching.delete(this); }
+    disconnect() { this.__targets.clear(); watching.delete(this); }
+    takeRecords() { const r = this.__records; this.__records = []; return r; }
+    __margins(root) {
+      const parts = String(this.rootMargin).trim().split(/\s+/);
+      const [t, r = t, b = t, l = r] = parts;
+      const px = (v, size) => (v.endsWith("%") ? (parseFloat(v) / 100) * size : parseFloat(v) || 0);
+      return { top: px(t, root.height), right: px(r, root.width), bottom: px(b, root.height), left: px(l, root.width) };
+    }
+    __check(time) {
+      const base = this.root ? this.root.getBoundingClientRect() : viewport();
+      const m = this.__margins(base);
+      const rootBounds = rectOf(base.left - m.left, base.top - m.top, base.width + m.left + m.right, base.height + m.top + m.bottom);
+      for (const [el, last] of this.__targets) {
+        const box = el.getBoundingClientRect();
+        let seen = el.isConnected && (!this.root || this.root.contains(el)) ? rectOf(box.x, box.y, box.width, box.height) : null;
+        for (let p = el.parentElement; seen && p && p !== this.root && p !== document.documentElement; p = p.parentElement)
+          if (clips(p)) { const r = p.getBoundingClientRect(); seen = clip(seen, rectOf(r.x, r.y, p.clientWidth, p.clientHeight)); }
+        const hit = seen && clip(seen, rootBounds);
+        const area = box.width * box.height;
+        const ratio = !hit ? 0 : area > 0 ? (hit.width * hit.height) / area : 1;
+        const step = hit ? this.thresholds.filter((t) => ratio >= t).length : -1;
+        const state = `${!!hit}:${step}`;
+        if (state === last) continue;
+        this.__targets.set(el, state);
+        this.__records.push({
+          target: el, time, isIntersecting: !!hit, intersectionRatio: ratio, rootBounds,
+          boundingClientRect: rectOf(box.x, box.y, box.width, box.height), intersectionRect: hit ?? rectOf(0, 0, 0, 0),
+        });
+      }
+    }
+  }
+  globalThis.__afterLayout = () => {
+    if (!watching.size) return;
+    const time = performance.now();
+    for (const io of [...watching]) {
+      io.__check(time);
+      const records = io.takeRecords();
+      if (!records.length) continue;
+      try { io.__cb(records, io); } catch (e) { console.error(e && e.stack ? e.stack : String(e)); }
+    }
+  };
+  Object.assign(globalThis, { MutationObserver: NoopObserver, ResizeObserver, IntersectionObserver });
+  const page = () => D.scrollState(document.documentElement.__id);
+  Object.defineProperty(globalThis, "innerWidth", { get: () => (document.documentElement ? page()[5] : 0) });
+  Object.defineProperty(globalThis, "innerHeight", { get: () => (document.documentElement ? page()[4] : 0) });
+  for (const [name, i] of [["scrollY", 0], ["pageYOffset", 0], ["scrollX", 1], ["pageXOffset", 1]])
+    Object.defineProperty(globalThis, name, { get: () => (document.documentElement ? page()[i] : 0) });
   globalThis.devicePixelRatio = 1;
-  globalThis.scrollTo = () => {};
+  globalThis.scrollTo = (x, y) => document.documentElement.scrollTo(x, y);
+  globalThis.scroll = globalThis.scrollTo;
+  globalThis.scrollBy = (x, y) => document.documentElement.scrollBy(x, y);
+  Object.defineProperty(document, "scrollingElement", { get: () => document.documentElement });
   globalThis.alert = (m) => console.log("[alert] " + m);
   globalThis.confirm = () => true;
   globalThis.prompt = () => null;

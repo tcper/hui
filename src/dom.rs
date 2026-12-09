@@ -246,10 +246,55 @@ fn bind<'js>(ctx: &Ctx<'js>, doc: &SharedDoc, open_select: &Rc<Cell<Option<NodeI
     native!("rect", |d, id: f64| {
         d.handle_messages();
         d.resolve(ANIM_TIME.get());
+        // Blitz subtracts the element's own scroll offset too, but scrolling an element
+        // moves its contents, not its box.
+        let own = d.get_node(nid(id)).map_or((0.0, 0.0), |n| (n.scroll_offset().x, n.scroll_offset().y));
         d.get_client_bounding_rect(nid(id))
-        .map(|r| vec![r.x, r.y, r.width, r.height])
+        .map(|r| vec![r.x + own.0, r.y + own.1, r.width, r.height])
         .unwrap_or_else(|| vec![0.0; 4])
     });
+    native!("scrollState", |d, id: f64| {
+        d.handle_messages();
+        d.resolve(ANIM_TIME.get());
+        let root = d.try_root_element().map(|r| r.id);
+        let Some(node) = d.get_node(nid(id)) else { return vec![0.0; 6] };
+        let layout = *node.final_layout();
+        if Some(nid(id)) == root {
+            let (scroll, scale) = (d.viewport_scroll(), d.viewport().scale() as f64);
+            let (w, h) = d.viewport().window_size;
+            let (cw, ch) = (w as f64 / scale, h as f64 / scale);
+            let sh = (layout.size.height.max(node.scroll_height()) as f64).max(ch);
+            let sw = (layout.size.width.max(node.scroll_width()) as f64).max(cw);
+            return vec![scroll.y, scroll.x, sh, sw, ch, cw];
+        }
+        let offset = *node.scroll_offset();
+        let (ch, cw) = (
+            (layout.size.height - layout.border.top - layout.border.bottom - layout.scrollbar_size.height) as f64,
+            (layout.size.width - layout.border.left - layout.border.right - layout.scrollbar_size.width) as f64,
+        );
+        vec![offset.y, offset.x, (node.scroll_height() as f64).max(ch), (node.scroll_width() as f64).max(cw), ch, cw]
+    });
+    native!("scrollTo", |d, id: f64, x: f64, y: f64, smooth: bool| {
+        d.handle_messages();
+        d.resolve(ANIM_TIME.get());
+        let behavior = if smooth { blitz_dom::ScrollBehavior::Smooth } else { blitz_dom::ScrollBehavior::Instant };
+        d.scroll_to(nid(id), x, y, behavior);
+    });
+    native!("scrollIntoView", |d, id: f64, block: String, inline: String, smooth: bool| {
+        d.handle_messages();
+        d.resolve(ANIM_TIME.get());
+        use blitz_dom::ScrollLogicalPosition as P;
+        let pos = |s: &str, default| match s {
+            "start" => P::Start,
+            "center" => P::Center,
+            "end" => P::End,
+            "nearest" => P::Nearest,
+            _ => default,
+        };
+        let behavior = if smooth { blitz_dom::ScrollBehavior::Smooth } else { blitz_dom::ScrollBehavior::Instant };
+        d.scroll_into_view(nid(id), behavior, pos(&block, P::Start), pos(&inline, P::Nearest));
+    });
+    native!("observeResize", |d, id: f64, on: bool| if on { d.observe_resize(nid(id)) } else { d.unobserve_resize(nid(id)) });
     native!("value", |d, id: f64| {
         let el = d.get_node(nid(id)).and_then(|n| n.element_data());
         el.and_then(|e| e.text_input_data().map(|t| t.editor.raw_text().to_string()))
@@ -333,6 +378,10 @@ fn event_detail<'js>(ctx: &Ctx<'js>, data: &DomEventData) -> rquickjs::Result<Ob
             o.set("metaKey", k.modifiers.meta())?;
         }
         DomEventData::Input(i) => o.set("value", i.value.clone())?,
+        DomEventData::Resize(r) => {
+            o.set("borderBox", vec![r.border_box_width, r.border_box_height])?;
+            o.set("contentBox", vec![r.content_box_width, r.content_box_height])?;
+        }
         _ => {}
     }
     Ok(o)
@@ -933,11 +982,32 @@ impl Page {
         self.resolve_at(clock());
     }
 
+    /// Resolves style and layout, then delivers what that queued (`scroll` events, resize
+    /// observations) and intersection changes to the page, resolving again after each round
+    /// so their changes are drawn in the same frame, as Blitz's `resolve_and_settle` does.
     fn resolve_at(&mut self, seconds: f64) {
         ANIM_TIME.set(seconds);
-        let mut doc = self.doc.borrow_mut();
-        doc.handle_messages();
-        doc.resolve(seconds);
+        for _ in 0..3 {
+            let pending = {
+                let mut doc = self.doc.borrow_mut();
+                doc.handle_messages();
+                doc.resolve(seconds);
+                doc.has_pending_events()
+            };
+            if pending {
+                let mut doc = self.doc.borrow_mut();
+                let handler = JsEvents { js: &self.js, errors: &mut self.errors };
+                EventDriver::new(&mut *doc, handler).flush_pending_events();
+            }
+            self.call("__afterLayout", ());
+            let changed = {
+                let doc = self.doc.borrow();
+                doc.has_pending_events() || doc.has_changes()
+            };
+            if !changed {
+                break;
+            }
+        }
     }
 
     pub fn handle(&mut self, event: UiEvent) {
@@ -1354,6 +1424,48 @@ mod tests {
         click(&mut page, "#site");
         assert_eq!(text(&page, "#out"), "start:/ pop:/about?tab=2 pop:/about?tab=2 pop:/settings");
         assert_eq!(super::OPENED.with(|o| o.borrow().clone()), ["https://example.com/x"]);
+    }
+
+    #[test]
+    fn scrolling_apis_and_observers_drive_a_chat_style_list() {
+        let html = r#"<style>
+            body { margin: 0; height: 3000px; }
+            #list { height: 200px; overflow-y: auto; }
+            .m { height: 40px; }
+        </style>
+        <div id="list"><div id="top" style="height: 1px"></div></div>
+        <script>
+            window.log = [];
+            const list = document.getElementById("list");
+            const add = (n, before) => { for (let i = 0; i < n; i++) { const m = document.createElement("div"); m.className = "m"; m.id = "m" + (window.made = (window.made ?? 0) + 1); before ? list.insertBefore(m, before) : list.append(m); } };
+            add(50);
+            list.scrollTop = list.scrollHeight;
+            log.push(`end ${list.scrollTop} of ${list.scrollHeight} in ${list.clientHeight}`);
+            list.addEventListener("scroll", () => log.push("scroll " + list.scrollTop));
+            new IntersectionObserver((entries) => {
+                for (const e of entries) {
+                    log.push("top " + e.isIntersecting);
+                    if (e.isIntersecting && made === 50) add(10, document.getElementById("top").nextSibling);
+                }
+            }, { root: list }).observe(document.getElementById("top"));
+            new IntersectionObserver((es) => es.forEach((e) => log.push("last visible " + e.isIntersecting))).observe(document.getElementById("m50"));
+            new ResizeObserver((es) => log.push("size " + es.map((e) => e.contentRect.height))).observe(list);
+            document.addEventListener("scroll", () => log.push("page " + scrollY));
+        </script>"#;
+        let mut page = Page::load(html, Files::Embedded(vec![]), "hui-test-scroll").unwrap();
+        page.settle(20);
+        page.eval("step", "list.scrollTop = 0;");
+        page.settle(20);
+        page.eval("step", r#"log.push("after load " + list.scrollHeight); list.style.height = "300px";"#);
+        page.settle(20);
+        page.eval("step", r#"document.getElementById("m25").scrollIntoView(); log.push("into view " + list.scrollTop); scrollTo(0, 500);"#);
+        page.settle(20);
+        assert!(page.errors.is_empty(), "{:?}", page.errors);
+        assert_eq!(
+            js(&page, "log.join(' | ')"),
+            "end 1801 of 2001 in 200 | scroll 1801 | top false | last visible true | size 200 | scroll 0 | top true \
+             | last visible false | after load 2401 | size 300 | into view 1361 | scroll 1361 | page 500 | top false"
+        );
     }
 
     fn run_until(page: &mut Page, expr: &str) {

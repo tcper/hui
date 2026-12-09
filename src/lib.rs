@@ -89,7 +89,9 @@
 //! | Attributes | `getAttribute`, `setAttribute`, `removeAttribute`, `toggleAttribute`, `id`, `className`, `classList`, `dataset` |
 //! | Style | `el.style.*`, `style.setProperty`, `getComputedStyle` |
 //! | Forms | `value`, `checked`, `focus()`, `blur()`, `form`, `elements`, `requestSubmit()`, `reset()`, `FormData`, `options`, `selectedIndex`, `new Option()`, `label.control` |
-//! | Layout | `getBoundingClientRect`, `offsetWidth`, `offsetHeight` |
+//! | Layout | `getBoundingClientRect`, `offsetWidth`, `offsetHeight`, `clientWidth`, `clientHeight`, `ResizeObserver`, `IntersectionObserver` |
+//! | Scrolling | `scrollTop`, `scrollLeft`, `scrollHeight`, `scrollWidth`, `scrollTo`, `scrollBy`, `scrollIntoView`, `window.scrollY`, `scroll` events |
+//! | Network | `fetch`, `WebSocket`, `EventSource` |
 //! | Events | `addEventListener` with `capture` and `once`, `removeEventListener`, `dispatchEvent`, `preventDefault`, `stopPropagation`, inline `on*` attributes |
 //!
 //! Events follow the DOM order: capture from the document down, the target, then bubbling

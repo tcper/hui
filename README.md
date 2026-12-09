@@ -227,7 +227,7 @@ main.js ──▶ QuickJS ◀──── capture / target / bubble ── Blitz
 - **CSS:** selectors, the cascade, custom properties, `calc()`, block, inline, flex and grid layout, absolute and fixed positioning, `z-index`, `:hover`, transitions and `@keyframes` animations. Drawn: backgrounds, linear and radial gradients, `translate` (and `rotate`/`scale` for a box's background and borders), borders, `border-radius`, `box-shadow`, `outline`, `opacity`, `overflow` clipping and scrolling, images, list markers, and text with its font, weight, style, decorations and shadow. Eight test pages match Chrome's rendering.
 - **DOM:** finding (`querySelector`, `closest`), tree changes (`createElement`, `append`, `insertBefore`, `remove`, `cloneNode`), content (`textContent`, `innerHTML`), attributes (`classList`, `dataset`, `style`), forms (`value`, `checked`, `focus`), and layout (`getBoundingClientRect`).
 - **Events:** capture, target and bubble phases, `preventDefault`, `stopPropagation`, `once`, inline `on*` handlers and `on*` properties, and mouse, click, keyboard, `input`, `change`, focus and blur events.
-- **Web APIs:** timers, `requestAnimationFrame`, promises, `<script type="module">`, `<link rel="stylesheet">`, `fetch` (app files and http), `WebSocket` (`ws` and `wss`), `EventSource` (reconnects with `Last-Event-ID`), `localStorage`, `location.hash` and `history`.
+- **Web APIs:** timers, `requestAnimationFrame`, promises, `<script type="module">`, `<link rel="stylesheet">`, `fetch` (app files and http), `WebSocket` (`ws` and `wss`), `EventSource` (reconnects with `Last-Event-ID`), `IntersectionObserver` and `ResizeObserver` (from layout, after every frame), `localStorage`, `location.hash` and `history`.
 - **Forms:** text, password, select (with a popup list), radio, checkbox, textarea, range and file inputs (with the system file picker), labels, Tab focus, `submit` and `reset` with `required` checks, `FormData`, and IME text input.
 - **Frameworks:** Preact, Vue 3 and React 18 browser builds, tested by typing and clicking through each example.
 
@@ -288,6 +288,9 @@ Issues and pull requests are welcome.
 ### Unreleased
 
 - `WebSocket` and `EventSource` with the browser API, for live data such as chat. Each connection runs on a Rust thread and wakes the window when a message arrives; `wss` uses rustls.
+- Scrolling from scripts: `scrollTop`/`scrollLeft` (read and set), `scrollHeight`, `clientHeight`, `scrollTo`, `scrollBy`, `scrollIntoView` (scroll containers too), `window.scrollY`, and `scroll` events on elements and the page.
+- Real `IntersectionObserver` (with `root`, `rootMargin`, thresholds, and clipping by scroll containers) and `ResizeObserver`, so infinite scroll, read markers and virtual lists work. They were no-ops.
+- `getBoundingClientRect` is right for a scrolled element: it no longer moves by its own scroll offset.
 
 ### 0.6.0
 
