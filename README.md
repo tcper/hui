@@ -205,14 +205,14 @@ GPUI is built with its `runtime_shaders` feature, so you do not need Xcode's Met
 
 ## Status
 
-The latest release is **v0.3.0**, on [crates.io](https://crates.io/crates/hui-rs) and as a [GitHub tag](https://github.com/tcper/hui/releases/tag/v0.3.0).
+The latest release is **v0.4.0**, on [crates.io](https://crates.io/crates/hui-rs) and as a [GitHub tag](https://github.com/tcper/hui/releases/tag/v0.4.0).
 
 hui is an early experiment. Until 1.0, minor versions may break the API.
 Issues and pull requests are welcome.
 
 ## Changelog
 
-### Unreleased
+### 0.4.0
 
 - `<input type="file">` opens the system file picker. `File`, `Blob` and files in `FormData`; scripts can read only the files the user picked.
 - `TextDecoder` now decodes non-ASCII UTF-8 correctly.
