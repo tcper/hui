@@ -871,3 +871,139 @@ fn composer_speed_keystroke_under_16ms() {
     println!("keystroke: avg {avg:?}, max {max:?}");
     assert!(max.as_millis() < 16, "avg {avg:?}, max {max:?}");
 }
+
+// Final review fixes.
+
+#[test]
+fn review_the_caret_rect_stays_valid_while_composing_and_blinking() {
+    use blitz_traits::events::BlitzImeEvent::Preedit;
+    let mut page = focused("'hello world'", 0, 11);
+    let rect = |page: &Page| hc(page, "(() => { const k = c.querySelector('.hc-caret').getBoundingClientRect(); return [k.x, k.height]; })()");
+    let before = rect(&page);
+    ime(&mut page, Preedit("ni".into(), None));
+    let during = rect(&page);
+    assert!(during[1].as_f64().unwrap() > 10.0, "{during}");
+    assert!(during[0].as_f64().unwrap() > before[0].as_f64().unwrap(), "after the preedit text: {during} vs {before}");
+    page.eval("blink", "c.__caretOn = false; c.__draw();");
+    assert!(rect(&page)[1].as_f64().unwrap() > 10.0, "a blink-off caret keeps its rectangle");
+}
+
+#[test]
+fn review_a_disabled_composer_ignores_commits_and_text_services() {
+    use blitz_traits::events::BlitzImeEvent::{Commit, Preedit};
+    let mut page = focused("'x'", 0, 1);
+    page.eval("disable", "c.disabled = true;");
+    ime(&mut page, Preedit("a".into(), None));
+    ime(&mut page, Commit("あ".into()));
+    page.replace_text(0, 1, "y");
+    assert_eq!(hc(&page, "c.text"), json!("x"));
+    assert_eq!(page.text_state(), None);
+}
+
+#[test]
+fn review_composing_on_after_value_is_set_still_commits() {
+    use blitz_traits::events::BlitzImeEvent::{Commit, Preedit};
+    let mut page = focused("'a'", 0, 1);
+    ime(&mut page, Preedit("ni".into(), None));
+    page.eval("set", "c.value = 'fresh';");
+    ime(&mut page, Preedit("nihao".into(), None));
+    ime(&mut page, Commit("你好".into()));
+    assert_eq!(hc(&page, "c.text"), json!("fresh你好"));
+}
+
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+#[test]
+fn review_keystrokes_stay_fast_after_a_huge_list_paste() {
+    let mut page = focused("[{type:'bullet',indent:0,content:[]}]", 0, 0);
+    let text = (0..5000).map(|i| format!("line {i}")).collect::<Vec<_>>().join("\n");
+    paste(&mut page, &text, None);
+    let mut worst = std::time::Duration::ZERO;
+    for _ in 0..20 {
+        let start = std::time::Instant::now();
+        press(&mut page, keyboard_types::Key::Character("a".into()), M::empty());
+        worst = worst.max(start.elapsed());
+    }
+    println!("keystroke after a 5,000-item paste: max {worst:?}");
+    // What remains is Blitz laying out the list's 5,000 siblings again (about 4 µs each).
+    assert!(worst.as_millis() < 40, "{worst:?}");
+    let mut many = focused("Array.from({ length: 200 }, (_, i) => ({ type: 'paragraph', content: [{ text: 'item ' + i }] }))", 199, 8);
+    let mut worst = std::time::Duration::ZERO;
+    for _ in 0..20 {
+        let start = std::time::Instant::now();
+        press(&mut many, keyboard_types::Key::Character("a".into()), M::empty());
+        worst = worst.max(start.elapsed());
+    }
+    println!("keystroke with 200 paragraphs (2,000 characters): max {worst:?}");
+    assert!(worst.as_millis() < 16, "{worst:?}");
+}
+
+#[test]
+fn review_pastes_from_google_docs_and_code_editors() {
+    let mut docs = focused("''", 0, 0);
+    paste(&mut docs, "Plain text from Docs", Some(r#"<meta charset="utf-8"><b style="font-weight:normal;" id="docs-internal-guid-1"><span style="font-weight:400;font-style:normal">Plain text </span><span style="font-weight:700">from Docs</span></b>"#));
+    assert_eq!(hc(&docs, "c.value[0].content"), json!([{ "text": "Plain text " }, { "text": "from Docs", "bold": true }]));
+    let mut code = focused("''", 0, 0);
+    paste(&mut code, "function f() {\n    return 1;\n}", Some(r#"<div style="color: #d4d4d4;font-family: Menlo;white-space: pre;"><div><span>function f() {</span></div><div><span>    return 1;</span></div><div><span>}</span></div></div>"#));
+    assert_eq!(hc(&code, "c.value"), json!([{ "type": "code", "text": "function f() {\n    return 1;\n}" }]));
+}
+
+#[test]
+fn review_passwords_are_not_shown_to_text_services() {
+    let mut page = Page::load("<input type='password' id='f' value='secret'>", Files::Embedded(vec![]), "hui-test-password").unwrap();
+    page.resolve();
+    page.eval("focus", "document.getElementById('f').focus();");
+    assert_eq!(page.text_state(), None);
+}
+
+#[test]
+fn review_placeholder_and_disabled_attributes_take_effect() {
+    let mut page = composer_page(r#"placeholder="A""#);
+    page.eval("attr", "c.setAttribute('placeholder', 'B');");
+    assert_eq!(hc(&page, "c.querySelector('.hc-placeholder').textContent"), json!("B"));
+}
+
+#[test]
+fn review_normalize_keeps_text_it_can_read() {
+    let mut page = composer_page("");
+    for (input, want) in [
+        ("({type:'paragraph',content:[{text:'lone'}]})", "lone"),
+        ("[{type:'paragraph',text:'flat'}]", "flat"),
+        ("[{type:'quote',content:'str'}]", "str"),
+        ("[{type:'paragraph',content:[{text:4}]}]", "4"),
+    ] {
+        page.eval("set", &format!("c.value = {input};"));
+        assert_eq!(hc(&page, "c.text"), json!(want), "{input}");
+    }
+}
+
+#[test]
+fn review_rich_paste_into_a_code_block_stays_in_it() {
+    let mut page = focused("[{type:'paragraph',content:[{text:'ab',bold:true}]},{type:'bullet',indent:0,content:[{text:'cd'}]}]", 0, 0);
+    select(&mut page, (0, 0), (1, 2));
+    cmd(&mut page, "c", M::empty());
+    let copied = page.shell.take_requests().0.unwrap();
+    page.eval("code", "c.value = [{type:'code',text:'XYZ'}]; c.__select({anchor:{b:0,o:1},focus:{b:0,o:1}});");
+    paste(&mut page, &copied, None);
+    assert_eq!(hc(&page, "c.value"), json!([{ "type": "code", "text": format!("X{copied}YZ") }]));
+}
+
+#[test]
+fn review_setting_value_starts_a_new_undo_history() {
+    let mut page = focused("''", 0, 0);
+    type_text(&mut page, "draft");
+    page.eval("load", "c.value = 'LOADED';");
+    type_text(&mut page, "!");
+    cmd(&mut page, "z", M::empty());
+    assert_eq!(hc(&page, "c.text"), json!("LOADED"));
+    cmd(&mut page, "z", M::empty());
+    assert_eq!(hc(&page, "c.text"), json!("LOADED"), "nothing before the loaded value");
+}
+
+#[test]
+fn review_geometry_matches_the_painter_at_retina_scale() {
+    let mut page = Page::load(r#"<style>body{margin:0} p{margin:10px;padding:6px;font:16px/20px sans-serif;white-space:pre-wrap}</style><p id="p">hello</p>"#, Files::Embedded(vec![]), "hui-test-retina").unwrap();
+    page.set_viewport(800, 600, 2.0);
+    page.resolve();
+    let r = hc(&page, "(() => { const t = document.getElementById('p').firstChild; const r = document.createRange(); r.setStart(t, 0); r.setEnd(t, 0); const q = r.getBoundingClientRect(); return [q.x, q.y, q.height]; })()");
+    assert_eq!(r, json!([16, 16, 20]), "the caret at the start of the text, in CSS pixels");
+}

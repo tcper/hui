@@ -62,11 +62,13 @@
       const c = item.chip;
       return { chip: { kind: String(c.kind ?? ""), id: String(c.id ?? ""), label: String(c.label ?? "") } };
     }
-    return typeof item.text === "string" ? { text: item.text, ...styles(item) } : null;
+    const text = typeof item.text === "number" ? String(item.text) : item.text;
+    return typeof text === "string" ? { text, ...styles(item) } : null;
   }
 
   function normalize(value) {
     if (typeof value === "string") value = [{ type: "paragraph", content: [{ text: value }] }];
+    if (value && typeof value === "object" && !Array.isArray(value)) value = [value];
     if (!Array.isArray(value)) value = [];
     const doc = [];
     for (const b of value) {
@@ -77,7 +79,8 @@
         doc.push({ type, content: merge([{ text }]) });
         continue;
       }
-      const block = { type, content: merge((Array.isArray(b.content) ? b.content : []).map(normalizeInline).filter(Boolean)) };
+      const items = Array.isArray(b.content) ? b.content : typeof b.content === "string" ? [b.content] : typeof b.text === "string" ? [b.text] : [];
+      const block = { type, content: merge(items.map(normalizeInline).filter(Boolean)) };
       if (isList(type)) block.indent = Math.max(0, Math.min(4, Math.floor(+b.indent || 0)));
       doc.push(block);
     }
@@ -92,7 +95,9 @@
   const order = (sel) => (cmp(sel.anchor, sel.focus) <= 0 ? [sel.anchor, sel.focus] : [sel.focus, sel.anchor]);
   const collapsed = (sel) => cmp(sel.anchor, sel.focus) === 0;
   const at = (pos) => ({ anchor: pos, focus: pos });
-  const copy = (doc) => doc.map((b) => ({ ...b, content: b.content.slice() }));
+  // Blocks are never changed in place, so an edit shares the blocks it did not touch and
+  // rendering can tell them apart by identity.
+  const copy = (doc) => doc.slice();
 
   // Grapheme boundaries, enough for emoji: QuickJS has no Intl.Segmenter.
   const code = (s, i) => s.codePointAt(i);
@@ -172,7 +177,7 @@
     const block = d[p.b];
     const [l, r] = split(block.content, p.o);
     const inserted = block.type === "code" ? plain(items) : items;
-    block.content = merge([...l, ...inserted, ...r]);
+    d[p.b] = { ...block, content: merge([...l, ...inserted, ...r]) };
     return { doc: d, sel: at({ b: p.b, o: p.o + (caretAfter ?? inserted.reduce((n, i) => n + len(i), 0)) }) };
   }
 
@@ -320,6 +325,7 @@
     ({ doc, sel } = deleteRange(doc, sel));
     const p = sel.focus;
     const block = doc[p.b];
+    if (block.type === "code") return insertContent(doc, sel, [{ text: textOf(frag) }]);
     if (frag.length === 1 && (frag[0].type === "paragraph" || frag[0].type === block.type)) return insertContent(doc, sel, frag[0].content);
     const [l, r] = split(block.content, p.o);
     const fit = (into, content) => (into.type === "code" ? plain(content) : content);
@@ -335,6 +341,22 @@
   // Pasted HTML as a document: inline styles, links, lists (nesting as indent), quotes and
   // code blocks; everything else is plain text. The HTML goes into a detached <template>,
   // so nothing in it runs or loads.
+  // The text of preformatted HTML: block elements are lines, <br> breaks a line.
+  function preText(node) {
+    let out = "";
+    for (const child of node.childNodes) {
+      if (child.nodeType === 3) out += child.data;
+      else if (child.nodeType === 1 && child.localName === "br") out += "\n";
+      else if (child.nodeType === 1) {
+        const block = /^(div|p|li|pre|tr|h[1-6])$/.test(child.localName);
+        if (block && out && !out.endsWith("\n")) out += "\n";
+        out += preText(child);
+        if (block && !out.endsWith("\n")) out += "\n";
+      }
+    }
+    return out;
+  }
+
   function fromHtml(html) {
     const template = document.createElement("template");
     template.innerHTML = html;
@@ -367,9 +389,20 @@
         return;
       }
       const css = node.getAttribute?.("style") ?? "";
+      // Code editors (VS Code) copy lines as divs under white-space: pre: a code block.
+      if (/white-space\s*:\s*pre/.test(css)) {
+        open("code").content.push({ text: preText(node).replace(/\n$/, "") });
+        current = null;
+        return;
+      }
       const next = { ...st };
-      if (/^(b|strong)$/.test(tag) || /font-weight\s*:\s*(bold|[6-9]00)/.test(css)) next.bold = true;
-      if (/^(i|em)$/.test(tag) || /font-style\s*:\s*italic/.test(css)) next.italic = true;
+      if (/^(b|strong)$/.test(tag)) next.bold = true;
+      if (/^(i|em)$/.test(tag)) next.italic = true;
+      // Inline styles win over the tag (Google Docs wraps everything in <b style="font-weight:normal">).
+      const weight = /font-weight\s*:\s*(\w+)/.exec(css)?.[1];
+      if (weight) next.bold = weight === "bold" || weight === "bolder" || +weight >= 600;
+      const fontStyle = /font-style\s*:\s*(\w+)/.exec(css)?.[1];
+      if (fontStyle) next.italic = fontStyle === "italic" || fontStyle === "oblique";
       if (/^(s|del|strike)$/.test(tag) || /line-through/.test(css)) next.strike = true;
       if (tag === "code") next.code = true;
       if (tag === "a" && node.getAttribute("href")) next.link = node.getAttribute("href");
@@ -488,7 +521,7 @@
       if (this.__doc) return;
       this.__doc = normalize([]);
       this.__sel = at({ b: 0, o: 0 });
-      this.__cache = new Map();
+      this.__cache = new WeakMap();
       if (!this.hasAttribute("tabindex")) this.setAttribute("tabindex", "0");
       this.__caret = make("div", "hc-caret");
       this.__highlight = make("div", "hc-selection");
@@ -502,19 +535,30 @@
       // A composition in progress no longer has anywhere to go.
       if (this.__composing) this.__dropComposition = true;
       this.__preedit = null;
+      this.__undo = [];
+      this.__redo = [];
+      this.__lastKind = null;
       this.__doc = normalize(v);
       const last = this.__doc.length - 1;
       this.__render();
       this.__select(at({ b: last, o: blockLen(this.__doc[last]) }));
     }
     get text() { return textOf(this.__doc); }
+    __wantsPlaceholder() {
+      const doc = this.__doc;
+      return doc.length === 1 && doc[0].type === "paragraph" && !doc[0].content.length && !this.__preedit && !!this.placeholder;
+    }
+    // Called by the prelude when an attribute changes.
+    __attributeChanged(name) {
+      if (name === "placeholder") {
+        this.__shown = null;
+        this.__render();
+      }
+    }
     get markdown() { return toMarkdown(this.__doc); }
     get isEmpty() { return !this.text.trim() && !this.__doc.some((b) => b.content.some(isChip)); }
     get placeholder() { return this.getAttribute("placeholder") ?? ""; }
-    set placeholder(v) {
-      this.setAttribute("placeholder", String(v));
-      this.__render();
-    }
+    set placeholder(v) { this.setAttribute("placeholder", String(v)); }
     get disabled() { return this.hasAttribute("disabled"); }
     set disabled(v) { if (v) this.setAttribute("disabled", ""); else this.removeAttribute("disabled"); }
     get tabIndex() { return +(this.getAttribute("tabindex") ?? 0); }
@@ -625,9 +669,14 @@
         el.style.height = r.height + "px";
       };
       const sel = this.__sel;
-      const caret = this.__rangeRects(sel.focus, sel.focus)[0];
+      // While composing, the caret sits after the input method's text, so the window can
+      // place the candidate list there. Hiding it keeps its rectangle (visibility, not
+      // display), which the window reads.
+      const end = this.__preedit ? { b: sel.focus.b, o: sel.focus.o + this.__preedit.length } : sel.focus;
+      const caret = this.__rangeRects(end, end)[0];
       const focused = document.activeElement === this;
-      this.__caret.style.display = caret && focused && collapsed(sel) && this.__caretOn !== false && !this.__preedit ? "block" : "none";
+      this.__caret.style.display = caret && focused && collapsed(sel) ? "block" : "none";
+      this.__caret.style.visibility = this.__caretOn !== false && !this.__preedit ? "visible" : "hidden";
       if (caret) place(this.__caret, caret, 2);
       const [s, e] = order(sel);
       const rects = [];
@@ -733,10 +782,12 @@
       return { b: last, o: blockLen(this.__doc[last]) };
     }
     __textState() {
+      if (this.disabled) return null;
       const [s, e] = order(this.__sel);
       return { text: this.__doc.map(blockText).join("\n"), start: this.__offsetOf(s), end: this.__offsetOf(e) };
     }
     __replaceText(start, end, text) {
+      if (this.disabled) return;
       this.__change(insertText(this.__doc, { anchor: this.__posOf(start), focus: this.__posOf(end) }, text));
     }
 
@@ -758,6 +809,7 @@
       const html = data.getData("text/html");
       const doc = this.__doc, sel = this.__sel;
       const block = doc[sel.focus.b];
+      if (block.type === "code") return text && this.__change(insertText(doc, sel, text.replace(/\r\n?/g, "\n")));
       if (lastCopy && text === lastCopy.text) return this.__change(insertDoc(doc, sel, lastCopy.doc));
       if (/^https?:\/\/\S+$/.test(text.trim()) && !collapsed(sel)) return this.__change(setLink(doc, sel, text.trim()));
       if (html && block.type !== "code") {
@@ -967,7 +1019,7 @@
       const tick = () => {
         if (document.activeElement !== this) return;
         this.__caretOn = !this.__caretOn;
-        this.__caret.style.display = this.__caretOn && collapsed(this.__sel) ? "block" : "none";
+        this.__caret.style.visibility = this.__caretOn && !this.__preedit ? "visible" : "hidden";
         this.__blinkTimer = setTimeout(tick, 530);
       };
       this.__blinkTimer = setTimeout(tick, 530);
@@ -986,12 +1038,15 @@
         this.__dropComposition = false;
       });
       this.addEventListener("compositionupdate", (e) => {
+        if (this.disabled) return;
+        // Still composing after value was set: this composition goes into the new value.
+        this.__dropComposition = false;
         this.__preedit = e.data || null;
         this.__render();
         this.__draw();
       });
       this.addEventListener("compositionend", (e) => {
-        const drop = this.__dropComposition;
+        const drop = this.__dropComposition || this.disabled;
         this.__composing = this.__dropComposition = false;
         this.__preedit = null;
         if (drop || !e.data) {
@@ -1048,20 +1103,34 @@
     // Rebuilds the children from the document. A block whose content is unchanged keeps
     // its element, so only edited blocks are laid out again.
     __render() {
-      const old = this.__cache;
-      const fresh = new Map();
+      const previous = this.__shown;
+      const previousEls = this.__blocks ?? [];
       const nodes = [];
       this.__blocks = [];
       let group = null;
       // While an input method composes, its text shows at the caret without being part of
       // the document.
       this.__shown = this.__preedit ? insertContent(this.__doc, this.__sel, [{ text: this.__preedit, preedit: true }]).doc : this.__doc;
-      for (const block of this.__shown) {
-        const key = JSON.stringify(block);
-        const reuse = old.get(key);
-        const el = reuse?.length ? reuse.pop() : blockElement(block);
-        if (!fresh.has(key)) fresh.set(key, []);
-        fresh.get(key).push(el);
+      const shown = this.__shown;
+      // The same blocks in the same arrangement, some edited: swap only those elements.
+      const sameShape = previous && previous.length === shown.length && this.__placeholderShown === this.__wantsPlaceholder() &&
+        shown.every((b, i) => b.type === previous[i].type);
+      if (sameShape) {
+        shown.forEach((block, i) => {
+          let el = previousEls[i];
+          if (block !== previous[i]) {
+            const fresh = this.__cache.get(block) ?? blockElement(block);
+            el.replaceWith(fresh);
+            el = fresh;
+          }
+          this.__cache.set(block, el);
+          this.__blocks.push(el);
+        });
+        return;
+      }
+      for (const block of shown) {
+        const el = this.__cache.get(block) ?? blockElement(block);
+        this.__cache.set(block, el);
         this.__blocks.push(el);
         const tag = block.type === "bullet" ? "ul" : block.type === "number" ? "ol" : block.type === "quote" ? "blockquote" : null;
         if (!tag) {
@@ -1075,9 +1144,8 @@
         }
         group.el.append(el);
       }
-      this.__cache = fresh;
-      const doc = this.__doc;
-      if (doc.length === 1 && doc[0].type === "paragraph" && !doc[0].content.length && this.placeholder) {
+      this.__placeholderShown = this.__wantsPlaceholder();
+      if (this.__placeholderShown) {
         const p = make("div", "hc-placeholder");
         p.append(this.placeholder);
         nodes.push(p);

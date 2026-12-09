@@ -204,8 +204,8 @@
     get dataset() { return (this.__dataset ??= datasetFor(this)); }
     get attributes() { return D.attrNames(this.__id).map((name) => ({ name, value: this.getAttribute(name) })); }
     getAttribute(n) { return D.attr(this.__id, n) ?? null; }
-    setAttribute(n, v) { D.setAttr(this.__id, n, String(v)); }
-    removeAttribute(n) { D.removeAttr(this.__id, n); }
+    setAttribute(n, v) { D.setAttr(this.__id, n, String(v)); this.__attributeChanged?.(String(n).toLowerCase()); }
+    removeAttribute(n) { D.removeAttr(this.__id, n); this.__attributeChanged?.(String(n).toLowerCase()); }
     hasAttribute(n) { return D.attr(this.__id, n) != null; }
     toggleAttribute(n, force) {
       const on = force ?? !this.hasAttribute(n);
@@ -1295,7 +1295,8 @@
   globalThis.__textState = () => {
     const el = document.activeElement;
     if (el?.__textState) return el.__textState();
-    return isTextField(el) ? { text: el.value, start: el.selectionStart, end: el.selectionEnd } : null;
+    // Never a password: native secure fields hide their text from input methods.
+    return isTextField(el) && el.type !== "password" ? { text: el.value, start: el.selectionStart, end: el.selectionEnd } : null;
   };
   globalThis.__replaceText = (start, end, text) => {
     const el = document.activeElement;
