@@ -253,6 +253,37 @@ Exit: a fresh `npm create vite` React app goes `npm i -D hui-rs` → `npx hui de
 Not in scope: Vite's dev server with hot module replacement, which needs modules over HTTP
 and WebSockets. Rebuild-on-save with reload covers development for now.
 
+## Phase 7: chat apps
+
+Goal: a Slack-style client (channels, a live message stream, a rich composer, notifications)
+can be built in hui with ordinary web code, and stays smooth with long histories.
+
+- `WebSocket` (and `EventSource`) with the browser API, run on a Rust thread and delivered
+  through the event loop, so chat SDKs and `graphql-ws` work unchanged.
+- Real `IntersectionObserver` and `ResizeObserver`, computed from Blitz's layout after each
+  frame (they are no-ops today), so infinite scroll, "load older messages", read markers
+  and virtual lists (TanStack Virtual, react-virtuoso) work.
+- Long lists: a channel with 10,000 messages scrolls at 60 fps, and a new message does not
+  restyle and repaint the whole page. Measure first, then fix what the profile shows
+  (incremental style and layout, paint only what changed).
+- A rich composer: `contenteditable` with the Selection and Range APIs, `beforeinput` and
+  `input` events, so text with bold, links, line breaks and inline `@mention` chips can be
+  edited. The target is one real editor (Lexical or TipTap) running its basic demo.
+- IME: Chinese and Japanese input with the macOS input method, in `<input>`, `<textarea>`
+  and the composer, with `compositionstart`/`update`/`end`.
+- Emoji: color emoji (Apple Color Emoji) render in text and in the composer.
+- `Notification` (macOS notification centre, click focuses the window and fires `click`)
+  and a dock badge for unread counts.
+- Clipboard and files: `navigator.clipboard` text read and write, pasting an image into the
+  composer, and dropping files on the window (`dragover`/`drop` with `DataTransfer.files`).
+
+Exit: `examples/chat`, a Slack-style client against a small local WebSocket server, with
+channels, live messages, a 10,000-message history that scrolls smoothly, a composer with
+mentions and pasted images, CJK input, and notifications. CI runs it headless and checks
+messages arrive, scroll loads history, and the composer sends formatted text.
+
+Not in scope: audio and video (calls, huddles, voice clips), `<canvas>`, and Windows or Linux.
+
 ## Related work
 
 - [gpui-kit](https://github.com/longbridge/gpui-kit) `gpui-shell` scripts GPUI from
