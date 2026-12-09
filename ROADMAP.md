@@ -343,7 +343,47 @@ Found on the way:
 Not checked in a real window: input methods, the accent menu and dictation. They are tested
 headless with simulated events.
 
-## Phase 9: contenteditable and web editors (later)
+## Phase 9: canvas
+
+Goal: `<canvas>` shows content. Rust code draws into it with anyrender, and pages draw into
+it with the web's 2D API, so charts, diagrams, signatures and small animations work.
+
+Today Blitz lays out a `<canvas>` as a box, but its pixels come from a renderer that hui does
+not use. hui draws Blitz's boxes as GPUI elements (`src/render.rs`), and GPUI renders with
+Metal. So a canvas shows its CSS background and border, and nothing inside.
+
+The plan:
+
+- **Canvases drawn from Rust:** an app registers one, for example `App::canvas("chart", |scene,
+  width, height| ...)`, where `scene` is an anyrender `PaintScene`. `<canvas src="chart">`
+  shows it. The page can ask for a redraw, and so can Rust (through an emitter-like handle).
+- **Rasterizing:** hui renders the scene on the CPU with an anyrender backend
+  (`anyrender_vello_cpu`, at the anyrender version Blitz uses), at the box's size in device
+  pixels. It draws the result as a GPUI image, as it already does for SVG. A canvas is drawn
+  again only when it is marked dirty or its size changes.
+- **The 2D context in JavaScript:** `canvas.getContext("2d")` records drawing calls as
+  anyrender commands, rasterized the same way. The calls are paths, `fillRect`/`strokeRect`,
+  `arc`, transforms, `save`/`restore`, colors and gradients, `fillText`/`measureText`,
+  `drawImage` and `getImageData`/`putImageData`. `width` and `height` set the bitmap size,
+  and `toDataURL`/`toBlob` export it.
+- **Speed:** measure what it costs to draw a full-window canvas every frame, and say plainly
+  what frame rates CPU rasterizing allows.
+
+Exit:
+- **A chart:** Chart.js draws a line chart and a bar chart in a page, and resizes with the
+  window.
+- **A signature pad:** drawing follows the mouse.
+- **A Rust example:** an app draws an animated anyrender scene into a canvas.
+- **Comparisons:** a screenshot of each is compared against Chrome's rendering of the same
+  2D drawing.
+
+Not in scope:
+- **GPU canvases** (wgpu textures, as in Dioxus Native). GPUI does not share a wgpu device, so
+  this would mean sharing textures through IOSurface.
+- **WebGL and WebGPU.**
+- **`OffscreenCanvas` and canvases in workers.**
+
+## Phase 10: contenteditable and web editors (later)
 
 Goal: rich text editors from the web (Lexical, TipTap) run in hui.
 
