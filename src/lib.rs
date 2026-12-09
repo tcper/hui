@@ -935,12 +935,24 @@ fn utf16_to_byte(s: &str, utf16: usize) -> usize {
 }
 
 impl EntityInputHandler for View {
-    fn text_for_range(&mut self, _: std::ops::Range<usize>, _: &mut Option<std::ops::Range<usize>>, _: &mut Window, _: &mut Context<Self>) -> Option<String> {
-        None
+    // macOS text services (the accent menu, dictation, reconversion) read the field's text
+    // and selection and may replace committed text. During a composition the input method
+    // sees only the marked text, as before.
+    fn text_for_range(&mut self, range: std::ops::Range<usize>, actual: &mut Option<std::ops::Range<usize>>, _: &mut Window, _: &mut Context<Self>) -> Option<String> {
+        if self.marked.is_some() {
+            return None;
+        }
+        let (text, _, _) = self.page.text_state()?;
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let range = range.start.min(units.len())..range.end.min(units.len());
+        *actual = Some(range.clone());
+        Some(String::from_utf16_lossy(&units[range]))
     }
 
     fn selected_text_range(&mut self, _: bool, _: &mut Window, _: &mut Context<Self>) -> Option<UTF16Selection> {
-        Some(UTF16Selection { range: 0..0, reversed: false })
+        let state = self.marked.is_none().then(|| self.page.text_state()).flatten();
+        let range = state.map_or(0..0, |(_, start, end)| start..end);
+        Some(UTF16Selection { range, reversed: false })
     }
 
     fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<std::ops::Range<usize>> {
@@ -953,9 +965,15 @@ impl EntityInputHandler for View {
         }
     }
 
-    fn replace_text_in_range(&mut self, _: Option<std::ops::Range<usize>>, text: &str, _: &mut Window, cx: &mut Context<Self>) {
+    fn replace_text_in_range(&mut self, range: Option<std::ops::Range<usize>>, text: &str, _: &mut Window, cx: &mut Context<Self>) {
         if self.marked.take().is_some() {
             self.send(UiEvent::Ime(BlitzImeEvent::Commit(text.to_string())), cx);
+            return;
+        }
+        // A text service replacing committed text (the accent menu swaps the typed letter).
+        if let Some(range) = range.filter(|_| self.page.text_state().is_some()) {
+            self.page.replace_text(range.start, range.end, text);
+            cx.notify();
             return;
         }
         for state in [KeyState::Pressed, KeyState::Released] {

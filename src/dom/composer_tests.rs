@@ -768,3 +768,56 @@ fn pasting_huge_text_is_quick() {
     assert_eq!(hc(&page, "c.text.split('\\n').length"), json!(5000));
     assert!(took.as_millis() < 1000, "{took:?}");
 }
+
+fn ime(page: &mut Page, event: blitz_traits::events::BlitzImeEvent) {
+    page.handle(UiEvent::Ime(event));
+    page.resolve();
+}
+
+#[test]
+fn input_method_text_is_shown_while_composing_and_inserted_on_commit() {
+    use blitz_traits::events::BlitzImeEvent::{Commit, Preedit};
+    let mut page = focused("'a'", 0, 1);
+    page.eval("listen", "window.sent = 0; c.addEventListener('submit', () => sent++);");
+    ime(&mut page, Preedit("n".into(), None));
+    ime(&mut page, Preedit("ni".into(), None));
+    assert_eq!(hc(&page, "[c.querySelector('.hc-preedit')?.textContent, c.text]"), json!(["ni", "a"]), "shown, not part of the value");
+    ime(&mut page, Commit("你".into()));
+    named(&mut page, K::Enter, M::empty());
+    assert_eq!(hc(&page, "[c.text, c.querySelector('.hc-preedit'), sent]"), json!(["a你", null, 0]), "the Enter that confirms the word does not send");
+    page.tick();
+    cmd(&mut page, "z", M::empty());
+    assert_eq!(hc(&page, "c.text"), json!("a"), "the commit is one undo step");
+}
+
+#[test]
+fn ime_state_resets_when_value_is_set_mid_composition() {
+    use blitz_traits::events::BlitzImeEvent::{Commit, Preedit};
+    let mut page = focused("'a'", 0, 1);
+    ime(&mut page, Preedit("ni".into(), None));
+    page.eval("set", "c.value = 'fresh';");
+    ime(&mut page, Commit("你".into()));
+    assert_eq!(hc(&page, "[c.text, c.querySelector('.hc-preedit')]"), json!(["fresh", null]));
+}
+
+#[test]
+fn text_services_read_and_replace_committed_text() {
+    let mut page = focused("'hello'", 0, 1);
+    assert_eq!(page.text_state(), Some(("hello".to_string(), 1, 1)));
+    page.replace_text(1, 2, "é");
+    page.resolve();
+    assert_eq!(hc(&page, "c.text"), json!("héllo"));
+    assert_eq!(sel(&page), json!([[0, 2], [0, 2]]));
+    cmd(&mut page, "z", M::empty());
+    assert_eq!(hc(&page, "c.text"), json!("hello"), "one undo step");
+    let multi = focused("[{type:'paragraph',content:[{text:'ab'}]},{type:'paragraph',content:[{text:'cd'}]}]", 1, 1);
+    assert_eq!(multi.text_state(), Some(("ab\ncd".to_string(), 4, 4)), "blocks joined by line breaks");
+    for tag in ["input", "textarea"] {
+        let mut field = Page::load(&format!("<{tag} id='f' value='hello'>{}", if tag == "textarea" { "hello</textarea>" } else { "" }), Files::Embedded(vec![]), "hui-test-services").unwrap();
+        field.resolve();
+        field.eval("focus", "const f = document.getElementById('f'); f.focus(); f.setSelectionRange(1, 1); window.inputs = 0; f.addEventListener('input', () => inputs++);");
+        assert_eq!(field.text_state(), Some(("hello".to_string(), 1, 1)), "{tag}");
+        field.replace_text(1, 2, "é");
+        assert_eq!(js(&field, "[document.getElementById('f').value, document.getElementById('f').selectionStart, inputs].join()"), "héllo,2,1", "{tag}");
+    }
+}

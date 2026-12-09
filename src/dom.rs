@@ -61,6 +61,7 @@ hui-composer code { padding: 0 2px; border: 1px solid #e0e0e0; border-radius: 3p
 hui-composer a { color: #1264a3; text-decoration: underline; }
 hui-composer .hc-chip { border-radius: 3px; background: #e8f5fa; color: #1264a3; }
 hui-composer .hc-placeholder { position: absolute; top: 8px; left: 10px; color: #999; pointer-events: none; }
+hui-composer .hc-preedit { text-decoration: underline; }
 hui-composer .hc-caret { position: absolute; width: 2px; background: #1d1c1d; pointer-events: none; }
 hui-composer .hc-selection { position: absolute; left: 0; top: 0; pointer-events: none; }
 hui-composer .hc-selection > div { position: absolute; background: rgba(17, 100, 163, 0.25); }
@@ -1100,6 +1101,23 @@ impl Page {
             .and_then(|id| doc.get_node(id))
             .and_then(|n| n.element_data())
             .is_some_and(|e| &*e.name.local == "hui-composer")
+    }
+
+    /// The focused field's text and selection, in UTF-16 units, for macOS text services
+    /// (the accent menu, dictation, reconversion, text replacement): a composer's blocks are
+    /// joined by line breaks and a chip counts as one unit.
+    pub fn text_state(&self) -> Option<(String, usize, usize)> {
+        self.js.with(|ctx| {
+            let f: Function = ctx.globals().get("__textState").ok()?;
+            let state: Option<Object> = f.call(()).ok()?;
+            let state = state?;
+            Some((state.get::<_, String>("text").ok()?, state.get::<_, f64>("start").ok()? as usize, state.get::<_, f64>("end").ok()? as usize))
+        })
+    }
+
+    /// Replaces a range of the focused field's text (UTF-16 units), as one edit.
+    pub fn replace_text(&mut self, start: usize, end: usize, text: &str) {
+        self.call("__replaceText", (start as f64, end as f64, text.to_string()));
     }
 
     /// Answers a `navigator.clipboard.readText()` call.

@@ -1290,6 +1290,20 @@
     document.activeElement.dispatchEvent(event);
     return event.defaultPrevented;
   };
+  // macOS text services (accent menu, dictation, reconversion): the focused field's text and
+  // selection, and replacing a range of it.
+  globalThis.__textState = () => {
+    const el = document.activeElement;
+    if (el?.__textState) return el.__textState();
+    return isTextField(el) ? { text: el.value, start: el.selectionStart, end: el.selectionEnd } : null;
+  };
+  globalThis.__replaceText = (start, end, text) => {
+    const el = document.activeElement;
+    if (el?.__replaceText) return el.__replaceText(start, end, text);
+    if (!isTextField(el)) return;
+    el.setRangeText(text, start, end, "end");
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  };
   const clipboardReads = new Map();
   let clipboardId = 0;
   globalThis.__clipboardRead = (id, text) => { clipboardReads.get(id)?.(text); clipboardReads.delete(id); };

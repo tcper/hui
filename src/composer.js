@@ -14,7 +14,7 @@
   const len = (item) => (isChip(item) ? 1 : item.text.length);
   const blockLen = (block) => block.content.reduce((n, item) => n + len(item), 0);
   const blockText = (block) => block.content.map((item) => (isChip(item) ? CHIP : item.text)).join("");
-  const sameStyle = (a, b) => INLINE.every((k) => !!a[k] === !!b[k]) && (a.link ?? null) === (b.link ?? null);
+  const sameStyle = (a, b) => INLINE.every((k) => !!a[k] === !!b[k]) && (a.link ?? null) === (b.link ?? null) && !!a.preedit === !!b.preedit;
 
   // The styles a run may carry: code excludes the others.
   function styles(source) {
@@ -445,6 +445,11 @@
       chip.append(item.chip.label);
       return chip;
     }
+    if (item.preedit) {
+      const preedit = make("span", "hc-preedit");
+      preedit.append(item.text);
+      return preedit;
+    }
     let node = document.createTextNode(item.text);
     const wrapIn = (tag) => {
       const el = make(tag);
@@ -494,6 +499,9 @@
     }
     get value() { return toValue(this.__doc); }
     set value(v) {
+      // A composition in progress no longer has anywhere to go.
+      if (this.__composing) this.__dropComposition = true;
+      this.__preedit = null;
       this.__doc = normalize(v);
       const last = this.__doc.length - 1;
       this.__render();
@@ -520,7 +528,7 @@
     // A model position as [text node, offset] in the rendered DOM.
     __toDom(pos) {
       const el = this.__blocks[pos.b];
-      const items = this.__doc[pos.b].content;
+      const items = this.__shown[pos.b].content;
       const kids = [...el.childNodes];
       const deep = (n) => { while (n && n.nodeType !== 3) n = n.firstChild; return n; };
       let acc = 0;
@@ -550,7 +558,7 @@
       }
       if (!el) return null;
       const b = this.__blocks.indexOf(el);
-      const items = this.__doc[b].content;
+      const items = this.__shown[b].content;
       const k = [...el.childNodes].indexOf(child);
       let acc = 0;
       for (let i = 0; i < k && i < items.length; i++) acc += len(items[i]);
@@ -619,7 +627,7 @@
       const sel = this.__sel;
       const caret = this.__rangeRects(sel.focus, sel.focus)[0];
       const focused = document.activeElement === this;
-      this.__caret.style.display = caret && focused && collapsed(sel) && this.__caretOn !== false ? "block" : "none";
+      this.__caret.style.display = caret && focused && collapsed(sel) && this.__caretOn !== false && !this.__preedit ? "block" : "none";
       if (caret) place(this.__caret, caret, 2);
       const [s, e] = order(sel);
       const rects = [];
@@ -708,6 +716,29 @@
     }
 
     insertChip(chip) { this.__change(insertChip(this.__doc, this.__sel, chip)); }
+
+    // macOS text services see the text as blocks joined by line breaks, a chip as one unit.
+    __offsetOf(pos) {
+      let n = 0;
+      for (let b = 0; b < pos.b; b++) n += blockLen(this.__doc[b]) + 1;
+      return n + pos.o;
+    }
+    __posOf(offset) {
+      for (let b = 0; b < this.__doc.length; b++) {
+        const n = blockLen(this.__doc[b]);
+        if (offset <= n) return { b, o: offset };
+        offset -= n + 1;
+      }
+      const last = this.__doc.length - 1;
+      return { b: last, o: blockLen(this.__doc[last]) };
+    }
+    __textState() {
+      const [s, e] = order(this.__sel);
+      return { text: this.__doc.map(blockText).join("\n"), start: this.__offsetOf(s), end: this.__offsetOf(e) };
+    }
+    __replaceText(start, end, text) {
+      this.__change(insertText(this.__doc, { anchor: this.__posOf(start), focus: this.__posOf(end) }, text));
+    }
 
     // Copy and cut put markdown text on the clipboard and keep the rich fragment here, so
     // pasting that text back into a composer keeps its formatting.
@@ -842,7 +873,8 @@
     }
 
     __keydown(e) {
-      if (e.defaultPrevented || this.disabled) return;
+      // Keys that belong to an input method's composition, including the one confirming it.
+      if (e.defaultPrevented || this.disabled || e.isComposing) return;
       const doc = this.__doc, sel = this.__sel, focus = sel.focus;
       const block = doc[focus.b];
       const meta = e.metaKey || e.ctrlKey;
@@ -949,6 +981,24 @@
       document.addEventListener("paste", (e) => {
         if (e.target === this) this.__paste(e);
       });
+      this.addEventListener("compositionstart", () => {
+        this.__composing = true;
+        this.__dropComposition = false;
+      });
+      this.addEventListener("compositionupdate", (e) => {
+        this.__preedit = e.data || null;
+        this.__render();
+        this.__draw();
+      });
+      this.addEventListener("compositionend", (e) => {
+        const drop = this.__dropComposition;
+        this.__composing = this.__dropComposition = false;
+        this.__preedit = null;
+        if (drop || !e.data) {
+          this.__render();
+          this.__draw();
+        } else this.__change(insertText(this.__doc, this.__sel, e.data));
+      });
       this.addEventListener("focus", () => this.__blink());
       this.addEventListener("blur", () => { clearTimeout(this.__blinkTimer); this.__draw(); });
       let lastDown = 0, lastX = 0, lastY = 0, clicks = 0, dragging = false;
@@ -1003,7 +1053,10 @@
       const nodes = [];
       this.__blocks = [];
       let group = null;
-      for (const block of this.__doc) {
+      // While an input method composes, its text shows at the caret without being part of
+      // the document.
+      this.__shown = this.__preedit ? insertContent(this.__doc, this.__sel, [{ text: this.__preedit, preedit: true }]).doc : this.__doc;
+      for (const block of this.__shown) {
         const key = JSON.stringify(block);
         const reuse = old.get(key);
         const el = reuse?.length ? reuse.pop() : blockElement(block);
