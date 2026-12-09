@@ -92,6 +92,7 @@
 //! | Layout | `getBoundingClientRect`, `offsetWidth`, `offsetHeight`, `clientWidth`, `clientHeight`, `ResizeObserver`, `IntersectionObserver` |
 //! | Scrolling | `scrollTop`, `scrollLeft`, `scrollHeight`, `scrollWidth`, `scrollTo`, `scrollBy`, `scrollIntoView`, `window.scrollY`, `scroll` events |
 //! | Network | `fetch`, `WebSocket`, `EventSource` |
+//! | Clipboard and files | `navigator.clipboard.readText`/`writeText`, `paste` events with `clipboardData` (text and images), dropped files in `dataTransfer.files`, `<input type="file">` |
 //! | Events | `addEventListener` with `capture` and `once`, `removeEventListener`, `dispatchEvent`, `preventDefault`, `stopPropagation`, inline `on*` attributes |
 //!
 //! Events follow the DOM order: capture from the document down, the target, then bubbling
@@ -621,6 +622,8 @@ struct View {
     caches: render::Caches,
     marked: Option<std::ops::Range<usize>>,
     dev: Option<Dev>,
+    /// Files being dragged over the window from another app.
+    drag: Option<blitz_traits::events::BlitzDragEvent>,
 }
 
 struct Dev {
@@ -728,7 +731,7 @@ impl View {
             })
             .detach();
         }
-        View { page, focus, reported: 0, wake: None, caches: Default::default(), marked: None, dev: None }
+        View { page, focus, reported: 0, wake: None, caches: Default::default(), marked: None, dev: None, drag: None }
     }
 
     fn watch(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
@@ -862,6 +865,43 @@ impl View {
         self.page.handle(event);
         cx.notify();
     }
+
+    /// Cmd+V: the page gets a `paste` event with the clipboard's text and images.
+    fn paste(&mut self, cx: &mut Context<Self>) {
+        let item = cx.read_from_clipboard();
+        let text = item.as_ref().and_then(|i| i.text()).unwrap_or_default();
+        let images = item.iter().flat_map(|i| i.entries()).filter_map(|e| match e {
+            ClipboardEntry::Image(img) => Some((img.format.mime_type().to_string(), img.bytes.clone())),
+            _ => None,
+        });
+        self.page.paste(text, images.collect());
+        cx.notify();
+    }
+
+    /// Does what text fields and `navigator.clipboard` asked of the clipboard.
+    fn serve_clipboard(&mut self, cx: &mut Context<Self>) {
+        let (copy, reads) = self.page.shell.take_requests();
+        if let Some(text) = copy {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
+        for id in reads {
+            let text = cx.read_from_clipboard().and_then(|i| i.text()).unwrap_or_default();
+            self.page.clipboard_text(id, text);
+        }
+    }
+
+    fn drag_event(&mut self, position: Point<Pixels>, paths: &[PathBuf]) -> blitz_traits::events::BlitzDragEvent {
+        let coords = pointer(position, None, false, &Modifiers::default()).coords;
+        let event = self.drag.get_or_insert_with(|| {
+            let mut transfer = blitz_traits::events::BlitzDataTransfer::new();
+            for p in paths {
+                transfer.add_file(p.clone());
+            }
+            blitz_traits::events::BlitzDragEvent::new(coords, transfer)
+        });
+        event.coords = coords;
+        event.clone()
+    }
 }
 
 fn utf16_to_byte(s: &str, utf16: usize) -> usize {
@@ -940,6 +980,11 @@ impl Render for View {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let size = window.viewport_size();
         self.page.set_viewport(f32::from(size.width) as u32, f32::from(size.height) as u32, window.scale_factor());
+        self.serve_clipboard(cx);
+        // A file drag that left the window without a drop
+        if !cx.has_active_drag() && let Some(event) = self.drag.take() {
+            self.page.handle(UiEvent::DragLeave(event));
+        }
         self.page.resolve();
         if let Some((input, multiple)) = self.page.pick_files.take() {
             let picked = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple, prompt: None });
@@ -1026,6 +1071,9 @@ impl Render for View {
                 )
             })
             .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
+                if cx.has_active_drag() {
+                    return;
+                }
                 if let Some(dev) = this.dev.as_mut().filter(|d| d.inspecting) {
                     dev.hovered = this.page.doc.borrow().element_from_point(f32::from(e.position.x), f32::from(e.position.y));
                     cx.notify();
@@ -1046,7 +1094,20 @@ impl Render for View {
                 }
                 this.send(UiEvent::PointerDown(pointer(e.position, Some(e.button), true, &e.modifiers)), cx);
             }))
+            .on_drag_move(cx.listener(|this, e: &DragMoveEvent<ExternalPaths>, _, cx| {
+                let event = this.drag_event(e.event.position, e.drag(cx).paths());
+                this.send(UiEvent::DragOver(event), cx);
+            }))
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+                let event = this.drag_event(window.mouse_position(), paths.paths());
+                this.drag = None;
+                this.page.allow_files(paths.paths());
+                this.send(UiEvent::Drop(event), cx);
+            }))
             .on_mouse_up(MouseButton::Left, cx.listener(|this, e: &MouseUpEvent, _, cx| {
+                if cx.has_active_drag() {
+                    return;
+                }
                 this.send(UiEvent::PointerUp(pointer(e.position, Some(e.button), false, &e.modifiers)), cx);
             }))
             .on_scroll(cx.listener(|this, e: &ScrollEvent, _, cx| {
@@ -1086,6 +1147,9 @@ impl Render for View {
                     return;
                 }
                 this.send(UiEvent::KeyDown(key_event(k, KeyState::Pressed)), cx);
+                if k.modifiers.platform && k.key == "v" {
+                    this.paste(cx);
+                }
             }))
             .on_key_up(cx.listener(|this, e: &KeyUpEvent, _, cx| {
                 this.send(UiEvent::KeyUp(key_event(&e.keystroke, KeyState::Released)), cx);

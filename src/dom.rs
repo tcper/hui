@@ -378,6 +378,23 @@ fn event_detail<'js>(ctx: &Ctx<'js>, data: &DomEventData) -> rquickjs::Result<Ob
             o.set("metaKey", k.modifiers.meta())?;
         }
         DomEventData::Input(i) => o.set("value", i.value.clone())?,
+        DomEventData::DragEnter(d) | DomEventData::DragOver(d) | DomEventData::DragLeave(d) | DomEventData::Drop(d) => {
+            o.set("clientX", d.coords.client_x)?;
+            o.set("clientY", d.coords.client_y)?;
+            let transfer = d.data_transfer();
+            o.set("dragTypes", transfer.types())?;
+            let (mut paths, mut sizes, mut mtimes) = (vec![], vec![], vec![]);
+            for p in transfer.files() {
+                let meta = fs::metadata(p).ok();
+                let modified = meta.as_ref().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+                paths.push(p.to_string_lossy().to_string());
+                sizes.push(meta.map_or(0.0, |m| m.len() as f64));
+                mtimes.push(modified.map_or(0.0, |d| d.as_millis() as f64));
+            }
+            o.set("dragFiles", paths)?;
+            o.set("dragSizes", sizes)?;
+            o.set("dragMtimes", mtimes)?;
+        }
         DomEventData::Resize(r) => {
             o.set("borderBox", vec![r.border_box_width, r.border_box_height])?;
             o.set("contentBox", vec![r.content_box_width, r.content_box_height])?;
@@ -441,6 +458,50 @@ pub enum Inbound {
     Reply { id: u32, result: Result<String, String> },
     Event { name: String, json: String },
     Socket { id: u32, event: crate::socket::SocketEvent },
+}
+
+/// What text fields and `navigator.clipboard` ask of the system clipboard. Only the window
+/// can reach it, so it reads these after each event and does them.
+#[derive(Default)]
+pub struct Shell(std::sync::Mutex<ShellRequests>);
+
+#[derive(Default)]
+struct ShellRequests {
+    /// Text to put on the clipboard (a copy or cut in a text field, or `writeText`).
+    copy: Option<String>,
+    /// A text field asked to paste.
+    paste: bool,
+    /// `readText` calls waiting for the clipboard's text.
+    reads: Vec<u32>,
+}
+
+impl Shell {
+    /// The text to copy and the `readText` calls waiting, for the window to serve. A paste
+    /// request stays for [`Page::paste`].
+    pub fn take_requests(&self) -> (Option<String>, Vec<u32>) {
+        let mut r = self.0.lock().unwrap();
+        (r.copy.take(), std::mem::take(&mut r.reads))
+    }
+}
+
+impl blitz_traits::shell::ShellProvider for Shell {
+    fn set_clipboard_text(&self, text: String) -> Result<(), blitz_traits::shell::ClipboardError> {
+        self.0.lock().unwrap().copy = Some(text);
+        Ok(())
+    }
+
+    fn request_clipboard_text(&self) -> Result<(), blitz_traits::shell::ClipboardError> {
+        self.0.lock().unwrap().paste = true;
+        Ok(())
+    }
+}
+
+fn bind_clipboard<'js>(ctx: &Ctx<'js>, shell: &Arc<Shell>) -> rquickjs::Result<()> {
+    let host: Object = ctx.globals().get("__host")?;
+    let s = shell.clone();
+    host.set("clipboardWrite", Function::new(ctx.clone(), move |text: String| s.0.lock().unwrap().copy = Some(text))?)?;
+    let s = shell.clone();
+    host.set("clipboardRead", Function::new(ctx.clone(), move |id: u32| s.0.lock().unwrap().reads.push(id))?)
 }
 
 /// The page's open `WebSocket`s and `EventSource`s. Dropping it closes them all.
@@ -609,6 +670,7 @@ pub struct Page {
     picked: Rc<RefCell<HashSet<PathBuf>>>,
     pub bridge: Rc<Bridge>,
     pub files: Arc<Files>,
+    pub shell: Arc<Shell>,
     /// Promises rejected with no handler yet, by promise, reported once jobs have run.
     unhandled: Rc<RefCell<Vec<(usize, String)>>>,
     js: JsContext,
@@ -702,6 +764,7 @@ impl Page {
 
     pub fn load_with(html: &str, files: Files, storage_key: &str, bridge: Rc<Bridge>) -> Result<Self, String> {
         let files = Arc::new(files);
+        let shell = Arc::new(Shell::default());
         let config = DocumentConfig {
             ua_stylesheets: vec![
                 blitz_dom::UserAgentStylesheet::default_sheet(),
@@ -711,6 +774,7 @@ impl Page {
             net_provider: Some(Arc::new(FileProvider(files.clone()))),
             html_parser_provider: Some(Arc::new(blitz_html::HtmlProvider)),
             font_ctx: Some(font_context()),
+            shell_provider: Some(shell.clone()),
             ..Default::default()
         };
         let mut html_doc = HtmlDocument::from_html(html, config);
@@ -770,10 +834,11 @@ impl Page {
             bind_host(&ctx, &files, &timers, &fetch_tx, &fetches, storage_key)?;
             bind_files(&ctx, &pick_files, &picked)?;
             bind_bridge(&ctx, &bridge)?;
-            bind_conns(&ctx, &bridge, &conns)
+            bind_conns(&ctx, &bridge, &conns)?;
+            bind_clipboard(&ctx, &shell)
         })
         .map_err(|e| e.to_string())?;
-        let mut page = Page { doc, errors: vec![], title, timers, fetch_rx, fetches, conns, open_select, pick_files, picked, bridge, files: files.clone(), unhandled, js, _rt: rt };
+        let mut page = Page { doc, errors: vec![], title, timers, fetch_rx, fetches, conns, open_select, pick_files, picked, bridge, files: files.clone(), shell, unhandled, js, _rt: rt };
         page.eval("prelude.js", PRELUDE);
         for (src, inline, module) in classic.into_iter().chain(deferred) {
             let (name, code) = match src {
@@ -882,6 +947,35 @@ impl Page {
             .collect();
         let paths: Vec<String> = paths.iter().map(|p| p.to_string_lossy().to_string()).collect();
         self.call("__filesChosen", (jid(input), paths, sizes, mtimes));
+    }
+
+    /// The user pasted: fires `paste` at the focused element with the clipboard's text and
+    /// images (as MIME type and bytes). Unless a handler cancels it, the text goes into the
+    /// focused text field.
+    pub fn paste(&mut self, text: String, images: Vec<(String, Vec<u8>)>) {
+        let into_field = std::mem::take(&mut self.shell.0.lock().unwrap().paste);
+        let r = self.js.with(|ctx| {
+            let types: Vec<String> = images.iter().map(|(t, _)| t.clone()).collect();
+            let datas: rquickjs::Result<Vec<TypedArray<u8>>> = images.into_iter().map(|(_, b)| TypedArray::new(ctx.clone(), b)).collect();
+            let f: rquickjs::Result<Function> = ctx.globals().get("__paste");
+            f.and_then(|f| f.call::<_, bool>((text.clone(), types, datas?))).catch(&ctx).map_err(describe)
+        });
+        self.run_jobs();
+        match r {
+            Ok(false) if into_field && !text.is_empty() => self.handle(UiEvent::Paste(text)),
+            Ok(_) => {}
+            Err(e) => self.errors.push(e),
+        }
+    }
+
+    /// Answers a `navigator.clipboard.readText()` call.
+    pub fn clipboard_text(&mut self, id: u32, text: String) {
+        self.call("__clipboardRead", (id, text));
+    }
+
+    /// Lets page scripts read files the user dropped on the window.
+    pub fn allow_files(&mut self, paths: &[PathBuf]) {
+        self.picked.borrow_mut().extend(paths.iter().cloned());
     }
 
     fn socket_event(&mut self, id: u32, event: crate::socket::SocketEvent) {
@@ -1485,6 +1579,95 @@ mod tests {
         crate::render::Painter::new(&doc, &mut caches, &page.files).paint(doc.root_element().id, -scroll.x as f32, -scroll.y as f32, &mut drawn);
         // 600px shows 12 boxes of 50px; the slack around the window adds a few more.
         assert!((12..=20).contains(&drawn.len()), "drew {} boxes", drawn.len());
+    }
+
+    fn shortcut(page: &mut Page, c: &str) {
+        let ev = BlitzKeyEvent {
+            key: keyboard_types::Key::Character(c.into()),
+            code: keyboard_types::Code::Unidentified,
+            modifiers: keyboard_types::Modifiers::META,
+            location: keyboard_types::Location::Standard,
+            is_auto_repeating: false,
+            is_composing: false,
+            state: KeyState::Pressed,
+            text: None,
+        };
+        page.handle(UiEvent::KeyDown(ev));
+    }
+
+    #[test]
+    fn text_fields_copy_cut_and_paste_and_pages_get_paste_events_with_images() {
+        let html = r#"<input id="a" value="hello"><div id="box" tabindex="0"></div><p id="out"></p><script>
+            window.log = [];
+            document.addEventListener("paste", (e) => {
+                const d = e.clipboardData;
+                log.push(`paste on ${e.target.id} ${JSON.stringify(d.getData("text"))} ${d.types.join("+")} ${[...d.files].map((f) => f.name + ":" + f.type + ":" + f.size)}`);
+                if (e.target.id === "box") e.preventDefault();
+            });
+        </script>"#;
+        let mut page = Page::load(html, Files::Embedded(vec![]), "hui-test-clipboard").unwrap();
+        page.resolve();
+        page.eval("focus", "document.getElementById('a').focus();");
+        shortcut(&mut page, "a");
+        shortcut(&mut page, "c");
+        assert_eq!(page.shell.take_requests().0.as_deref(), Some("hello"), "copy puts the selection on the clipboard");
+        shortcut(&mut page, "x");
+        assert_eq!(page.shell.take_requests().0.as_deref(), Some("hello"));
+        assert_eq!(js(&page, "document.getElementById('a').value"), "", "cut removes the selection");
+        shortcut(&mut page, "v");
+        page.paste("pasted".into(), vec![]);
+        assert_eq!(js(&page, "document.getElementById('a').value"), "pasted");
+        page.eval("focus", "document.getElementById('box').focus();");
+        shortcut(&mut page, "v");
+        page.paste("x".into(), vec![("image/png".into(), vec![137, 80, 78, 71])]);
+        assert_eq!(js(&page, "document.getElementById('a').value"), "pasted", "a cancelled paste changes nothing");
+        assert_eq!(js(&page, "log.join(' | ')"), r#"paste on a "pasted" text/plain  | paste on box "x" text/plain+Files image.png:image/png:4"#);
+        assert!(page.errors.is_empty(), "{:?}", page.errors);
+    }
+
+    #[test]
+    fn navigator_clipboard_reads_and_writes_text_through_the_window() {
+        let html = r#"<script>window.got = "";
+            navigator.clipboard.writeText("out");
+            navigator.clipboard.readText().then((t) => (got = t));
+        </script>"#;
+        let mut page = Page::load(html, Files::Embedded(vec![]), "hui-test-clip-api").unwrap();
+        let (copy, reads) = page.shell.take_requests();
+        assert_eq!(copy.as_deref(), Some("out"));
+        assert_eq!(reads.len(), 1);
+        page.clipboard_text(reads[0], "in".into());
+        assert_eq!(js(&page, "got"), "in");
+    }
+
+    #[test]
+    fn files_dropped_on_the_page_arrive_in_data_transfer_and_can_be_read() {
+        use blitz_traits::events::{BlitzDataTransfer, BlitzDragEvent, PointerCoords};
+        let dir = std::env::temp_dir().join(format!("hui-drop-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("notes.txt");
+        fs::write(&file, "dropped text").unwrap();
+        let html = r#"<style>#zone { width: 300px; height: 300px }</style><div id="zone"></div><script>
+            window.log = [];
+            const zone = document.getElementById("zone");
+            zone.addEventListener("dragover", (e) => { e.preventDefault(); log.push("over " + e.dataTransfer.types + " " + e.dataTransfer.files.length); });
+            zone.addEventListener("drop", async (e) => {
+                const f = e.dataTransfer.files[0];
+                log.push(`drop ${f.name} ${f.size} ${await f.text()}`);
+            });
+        </script>"#;
+        let mut page = Page::load(html, Files::Embedded(vec![]), "hui-test-drop").unwrap();
+        page.resolve();
+        let mut transfer = BlitzDataTransfer::new();
+        transfer.add_file(file.clone());
+        let at = PointerCoords { page_x: 50.0, page_y: 50.0, screen_x: 50.0, screen_y: 50.0, client_x: 50.0, client_y: 50.0 };
+        let event = BlitzDragEvent::new(at, transfer);
+        page.handle(UiEvent::DragOver(event.clone()));
+        page.allow_files(std::slice::from_ref(&file));
+        page.handle(UiEvent::Drop(event));
+        page.settle(5);
+        assert_eq!(js(&page, "log.join(' | ')"), "over Files 0 | drop notes.txt 12 dropped text");
+        assert!(page.errors.is_empty(), "{:?}", page.errors);
+        fs::remove_dir_all(&dir).ok();
     }
 
     fn run_until(page: &mut Page, expr: &str) {

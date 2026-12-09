@@ -567,7 +567,13 @@
 
   globalThis.__dispatch = (chain, type, bubbles, cancelable, detail) => {
     const event = new Event(type, { bubbles, cancelable });
-    Object.assign(event, detail);
+    const { dragTypes, dragFiles, dragSizes, dragMtimes, ...rest } = detail;
+    Object.assign(event, rest);
+    if (dragTypes) {
+      event.dataTransfer = new DataTransfer();
+      event.dataTransfer.__types = dragTypes;
+      event.dataTransfer.files = fileList(dragFiles.map((p, i) => pickedFile(p, dragSizes[i], dragMtimes[i])));
+    }
     const root = D.root();
     const path = chain[chain.length - 1] === root ? chain : [...chain, root];
     const target = wrap(path[0]);
@@ -1161,7 +1167,47 @@
   };
   globalThis.structuredClone ??= (v) => (v === undefined ? v : JSON.parse(JSON.stringify(v)));
 
-  globalThis.navigator = { userAgent: "hui", language: "en-US", languages: ["en-US"], platform: "", onLine: true, hardwareConcurrency: 4, clipboard: { writeText: async () => {}, readText: async () => "" } };
+  class DataTransfer {
+    constructor() {
+      this.__data = new Map();
+      this.files = fileList([]);
+      this.dropEffect = "none";
+      this.effectAllowed = "all";
+    }
+    get types() {
+      return this.__types ?? [...this.__data.keys(), ...(this.files.length ? ["Files"] : [])];
+    }
+    get items() {
+      const strings = [...this.__data].map(([type, value]) => ({ kind: "string", type, getAsFile: () => null, getAsString: (cb) => setTimeout(() => cb(value), 0) }));
+      const files = [...this.files].map((f) => ({ kind: "file", type: f.type, getAsFile: () => f, getAsString() {} }));
+      return [...strings, ...files];
+    }
+    getData(format) {
+      const f = String(format).toLowerCase();
+      return this.__data.get(f === "text" ? "text/plain" : f) ?? "";
+    }
+    setData(format, value) { this.__data.set(String(format).toLowerCase(), String(value)); }
+    clearData(format) { format ? this.__data.delete(String(format).toLowerCase()) : this.__data.clear(); }
+    setDragImage() {}
+  }
+  globalThis.__paste = (text, types, datas) => {
+    const clipboardData = new DataTransfer();
+    if (text) clipboardData.setData("text/plain", text);
+    clipboardData.files = fileList(datas.map((bytes, i) => new File([bytes], `image.${types[i].split("/")[1]}`, { type: types[i] })));
+    const event = new Event("paste", { bubbles: true, cancelable: true });
+    event.clipboardData = clipboardData;
+    document.activeElement.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  const clipboardReads = new Map();
+  let clipboardId = 0;
+  globalThis.__clipboardRead = (id, text) => { clipboardReads.get(id)?.(text); clipboardReads.delete(id); };
+  const clipboard = {
+    async writeText(text) { H.clipboardWrite(String(text)); },
+    readText() { return new Promise((resolve) => { const id = ++clipboardId; clipboardReads.set(id, resolve); H.clipboardRead(id); }); },
+  };
+  globalThis.navigator = { userAgent: "hui", language: "en-US", languages: ["en-US"], platform: "", onLine: true, hardwareConcurrency: 4, clipboard };
+  globalThis.DataTransfer = DataTransfer;
   globalThis.matchMedia = (query) => ({ matches: false, media: query, onchange: null, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} });
   class NoopObserver { constructor(cb) { this.cb = cb; } observe() {} unobserve() {} disconnect() {} takeRecords() { return []; } }
 
