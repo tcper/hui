@@ -321,20 +321,39 @@ messages arrive, scroll loads history, and the composer sends formatted text.
 
 Not in scope: audio and video (calls, huddles, voice clips), `<canvas>`, and Windows or Linux.
 
-## Phase 8: rich text editing
+## Phase 8: a message composer — done
 
-Goal: rich text editors run in hui, so a composer or document app can use one.
+Result: `<hui-composer>`, a message composer in the style of Slack's, built into hui. The design is
+`design/2026-12-09-composer.md`; the build plan is `design/2026-12-09-composer-plan.md`.
+- **What it does:** inline styles, lists, quotes, code blocks, chips with autocomplete, Slack's
+  keys and shortcuts, markdown typed as you go, undo, paste that keeps formatting, and input
+  methods. Its value is JSON blocks.
+- **Where it's used:** the chat example's composer.
+- **Speed:** a keystroke takes under 2 ms at 2,000 characters.
 
-- `contenteditable`: a caret and a selection drawn in rich text, placing the caret by click
-  and drag, typing, deleting, arrows and line breaks, and IME input, all inside editable
-  elements.
-- The Selection and Range APIs (`getSelection`, `createRange`, `selectionchange`), and
+Instead of general `contenteditable`, which would have let editors like Lexical and TipTap run,
+hui owns one composer scoped to chat. Its model and editing are JavaScript (`src/composer.js`).
+Rust adds text geometry, exposed as the standard `Range.getClientRects()` and
+`document.caretPositionFromPoint()`, so that work also counts toward phase 9.
+
+Found on the way:
+- macOS text services saw an empty text field.
+- Paste events carried no HTML.
+
+Not checked in a real window: input methods, the accent menu and dictation. They are tested
+headless with simulated events.
+
+## Phase 9: contenteditable and web editors (later)
+
+Goal: rich text editors from the web (Lexical, TipTap) run in hui.
+
+- `contenteditable`: a caret and a selection inside editable elements, placing the caret by
+  click and drag, typing, deleting, arrows, line breaks and input methods.
+- The Selection and Range APIs in full (live ranges, `getSelection`, `selectionchange`), and
   `beforeinput` with `inputType` and `getTargetRanges`.
 - `MutationObserver`, which editors use to notice DOM changes. It does nothing today.
-- Copy and paste of rich text (`text/html`) in editable content.
 
-Exit: Lexical's (or TipTap's) basic demo runs: type, bold, make a list, undo, paste. The chat
-example's composer then moves to it.
+Exit: Lexical's (or TipTap's) basic demo runs: type, bold, make a list, undo, paste.
 
 ## Related work
 

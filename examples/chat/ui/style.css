@@ -86,14 +86,19 @@ main {
 .image { display: block; max-width: 360px; max-height: 240px; margin-top: 6px; border-radius: 6px; }
 
 #composer { margin: 0 20px 16px; }
-#input {
-  width: 100%;
-  border: 1px solid #bbb;
-  border-radius: 8px;
-  padding: 10px 12px;
-  font: inherit;
-  resize: none;
-}
+#box { border: 1px solid #bbb; border-radius: 8px; background: #fff; }
+#toolbar { display: flex; align-items: center; gap: 2px; padding: 4px 6px; background: #f8f8f8; border-bottom: 1px solid #e2e2e2; border-radius: 8px 8px 0 0; }
+#toolbar button { min-width: 26px; height: 24px; border: none; border-radius: 4px; background: transparent; color: #555; font: 13px system-ui, sans-serif; cursor: pointer; }
+#toolbar button:hover { background: #e8e8e8; }
+#toolbar button.on { background: #dde8f3; color: #1164a3; }
+#toolbar button code { font: 11px ui-monospace, Menlo, monospace; }
+#toolbar .divider { width: 1px; height: 16px; margin: 0 4px; background: #ddd; }
+#url { margin-left: 8px; flex: 1; height: 22px; border: 1px solid #bbb; border-radius: 4px; padding: 0 6px; font: 12px system-ui, sans-serif; }
+#input { border: none; border-radius: 0 0 8px 8px; padding: 10px 12px; max-height: 200px; font: inherit; }
+.text pre { margin: 4px 0; padding: 6px 8px; border: 1px solid #e2e2e2; border-radius: 4px; background: #f6f6f6; font: 12px/1.45 ui-monospace, Menlo, monospace; white-space: pre-wrap; }
+.text blockquote { margin: 2px 0; padding-left: 10px; border-left: 3px solid #ddd; color: #555; }
+.text ul, .text ol { margin: 2px 0; padding-left: 1.4em; }
+.text a { color: #1264a3; }
 .hint { margin: 4px 2px 0; color: #8a8a8a; font-size: 11px; }
 #attachment { display: flex; align-items: flex-start; gap: 6px; margin-bottom: 8px; }
 #attachment img { max-height: 80px; border-radius: 6px; border: 1px solid #ddd; }
@@ -102,7 +107,7 @@ main {
 #mentions {
   position: absolute;
   left: 20px;
-  bottom: 90px;
+  bottom: 120px;
   width: 200px;
   background: #fff;
   border: 1px solid #ddd;
@@ -125,4 +130,4 @@ main {
   font-size: 20px;
   color: #1164a3;
 }
-#drop[hidden], #mentions[hidden], #attachment[hidden], #top[hidden] { display: none; }
+#drop[hidden], #mentions[hidden], #attachment[hidden], #top[hidden], #url[hidden] { display: none; }

@@ -89,7 +89,7 @@ Each image is a real `hui` window, rendered offscreen with `hui shot`.
 | `examples/chat` |
 |---|
 | <img src="https://raw.githubusercontent.com/tcper/hui/main/docs/chat.png" alt="The chat example: a purple sidebar with three channels and an unread count, a list of messages with avatars, a sent message with bold text, a code span and a highlighted mention, and a composer showing an @mention completion" width="420"> |
-| Channels, 10,000 messages of history over `WebSocket`, a composer with @mentions, pasted images and notifications. |
+| Channels, 10,000 messages of history over `WebSocket`, and `<hui-composer>`: bold, lists, @mentions, a toolbar, pasted images. |
 
 The todo example is the image at the top. `examples/frameworks` has the same todo app in React, Vue and Preact.
 
@@ -291,6 +291,20 @@ hui is an early experiment. Until 1.0, minor versions may break the API.
 Issues and pull requests are welcome.
 
 ## Changelog
+
+### Unreleased
+
+- `<hui-composer>`, a message composer in the style of Slack's, built into hui:
+  - **Formatting:** bold, italic, strike, inline code, links, bulleted and numbered lists (with indent), quotes and code blocks, from a toolbar, Slack's shortcuts or markdown typed as you go (`*bold*`, `- `, `> `, three backticks).
+  - **Chips:** @mentions and other chips, with autocomplete through the `trigger` event and `complete()`. The app draws the list.
+  - **Keys:** Enter sends (`submit`), except in lists and code blocks and when an input method is confirming a word. Undo and redo work, and so do copy and paste that keep formatting, including rich paste from other apps.
+  - **Value:** JSON blocks close to Slack's rich text, plus `text` and `markdown`.
+  - **Styling and frameworks:** page CSS styles it (`hc-*` classes). It works from React, Vue and Svelte through a ref, and the `hui-rs` npm package types it.
+  - **Speed:** a keystroke on a 2,000-character message takes under 2 ms.
+- `examples/chat` uses `<hui-composer>`, with a formatting toolbar, @mention, #channel and :emoji: completion, and messages rendered from their blocks.
+- `Range.getClientRects()`/`getBoundingClientRect()` and `document.caretPositionFromPoint()`, from text layout.
+- macOS text services (the press-and-hold accent menu, dictation, reconversion) now see the real text and selection of an `<input>`, `<textarea>` or composer, and can replace committed text. They used to see an empty field.
+- Paste events carry `text/html` from the clipboard.
 
 ### 0.7.0
 

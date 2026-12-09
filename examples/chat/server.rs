@@ -2,7 +2,8 @@
 //! when someone mentions her. Messages are JSON over WebSocket.
 //!
 //! The client sends `{"type":"history","channel":"general","before":<id or null>}` for up
-//! to 50 messages older than `before`, and `{"type":"send","channel":..,"text":..,"image":..}`.
+//! to 50 messages older than `before`, and `{"type":"send","channel":..,"text":..,"blocks":..,"image":..}`
+//! (`blocks` is the composer's value, kept as is).
 //! The server sends `{"type":"channels",..}` on connect, `{"type":"history",..}` in answer,
 //! and `{"type":"message",..}` to everyone for each new message.
 
@@ -34,9 +35,9 @@ struct State {
 }
 
 impl State {
-    fn post(&mut self, channel: &str, user: &str, text: &str, image: Option<&str>) {
+    fn post(&mut self, channel: &str, user: &str, text: &str, image: Option<&str>, blocks: Option<&Value>) {
         self.next_id += 1;
-        let message = json!({ "id": self.next_id, "user": user, "text": text, "image": image, "time": self.next_id * 61 });
+        let message = json!({ "id": self.next_id, "user": user, "text": text, "image": image, "blocks": blocks, "time": self.next_id * 61 });
         if let Some(c) = self.channels.iter_mut().find(|c| c.id == channel) {
             c.messages.push(message.clone());
         }
@@ -58,7 +59,7 @@ pub fn start() -> String {
     for (id, count) in [("general", 10_000), ("random", 200), ("design", 30)] {
         state.channels.push(Channel { id, messages: vec![] });
         for n in 0..count {
-            state.post(id, PEOPLE[n % PEOPLE.len()], &format!("{} #{n}", sentence(n)), None);
+            state.post(id, PEOPLE[n % PEOPLE.len()], &format!("{} #{n}", sentence(n)), None, None);
         }
     }
     let state = Arc::new(Mutex::new(state));
@@ -121,12 +122,13 @@ fn answer(request: &Value, state: &Arc<Mutex<State>>) -> Option<String> {
         }
         "send" => {
             let text = request["text"].as_str().unwrap_or("").to_string();
-            state.lock().unwrap().post(&channel, "you", &text, request["image"].as_str());
+            let blocks = request.get("blocks").filter(|b| b.is_array());
+            state.lock().unwrap().post(&channel, "you", &text, request["image"].as_str(), blocks);
             if text.contains("@ana") {
                 let state = state.clone();
                 thread::spawn(move || {
                     thread::sleep(Duration::from_millis(300));
-                    state.lock().unwrap().post(&channel, "ana", "On it! I'll take a look after lunch.", None);
+                    state.lock().unwrap().post(&channel, "ana", "On it! I'll take a look after lunch.", None, None);
                 });
             }
             None

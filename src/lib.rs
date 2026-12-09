@@ -94,6 +94,7 @@
 //! | Network | `fetch`, `WebSocket`, `EventSource` |
 //! | Clipboard and files | `navigator.clipboard.readText`/`writeText`, `paste` events with `clipboardData` (text and images), dropped files in `dataTransfer.files`, `<input type="file">` |
 //! | System | `Notification`, `navigator.setAppBadge`/`clearAppBadge`, `hui.invoke` |
+//! | Text | `Range.getClientRects`, `document.caretPositionFromPoint`, `<hui-composer>` (a Slack-style message composer: `value`, `markdown`, `toggle`, `setBlock`, `complete`, and `submit`, `trigger` and `formatchange` events) |
 //! | Events | `addEventListener` with `capture` and `once`, `removeEventListener`, `dispatchEvent`, `preventDefault`, `stopPropagation`, inline `on*` attributes |
 //!
 //! Events follow the DOM order: capture from the document down, the target, then bubbling
@@ -1238,27 +1239,43 @@ mod tests {
         wait(&mut page, &format!("{count} === 100"));
         assert_eq!(js(&page, "list.scrollTop > 0"), "true", "the messages on screen stay put while older ones load above");
 
-        page.eval("type", "input.focus(); input.value = 'hello *world* @ana';");
-        let enter = |state| BlitzKeyEvent {
-            key: keyboard_types::Key::Named(keyboard_types::NamedKey::Enter),
-            code: keyboard_types::Code::Enter,
-            modifiers: Default::default(),
-            location: keyboard_types::Location::Standard,
-            is_auto_repeating: false,
-            is_composing: false,
-            state,
-            text: None,
+        let key = |page: &mut super::Page, key: keyboard_types::Key| {
+            let text = match &key {
+                keyboard_types::Key::Character(c) => Some(c.as_str().into()),
+                _ => None,
+            };
+            for state in [KeyState::Pressed, KeyState::Released] {
+                let ev = BlitzKeyEvent {
+                    key: key.clone(),
+                    code: keyboard_types::Code::Unidentified,
+                    modifiers: Default::default(),
+                    location: keyboard_types::Location::Standard,
+                    is_auto_repeating: false,
+                    is_composing: false,
+                    state,
+                    text: text.clone(),
+                };
+                page.handle(if state == KeyState::Pressed { UiEvent::KeyDown(ev) } else { UiEvent::KeyUp(ev) });
+            }
+            page.resolve();
         };
-        page.handle(UiEvent::KeyDown(enter(KeyState::Pressed)));
-        page.handle(UiEvent::KeyUp(enter(KeyState::Released)));
-        assert_eq!(js(&page, "input.value"), "", "Enter sends and clears the composer");
+        page.eval("focus", "input.focus();");
+        page.resolve();
+        for c in "hello *world* @an".chars() {
+            key(&mut page, keyboard_types::Key::Character(c.to_string()));
+        }
+        assert_eq!(js(&page, "[...document.querySelectorAll('#mentions .option')].map((o) => o.textContent).join()"), "@ana", "the mention list shows ana");
+        key(&mut page, keyboard_types::Key::Named(keyboard_types::NamedKey::Enter));
+        assert_eq!(js(&page, "JSON.stringify(input.value[0].content)"), r#"[{"text":"hello "},{"text":"world","bold":true},{"text":" "},{"chip":{"kind":"user","id":"ana","label":"@ana"}},{"text":" "}]"#, "Enter picks the mention");
+        key(&mut page, keyboard_types::Key::Named(keyboard_types::NamedKey::Enter));
+        assert_eq!(js(&page, "input.isEmpty"), "true", "Enter sends and clears the composer");
         page.eval("switch", "document.querySelector('[data-channel=random]').click();");
         wait(&mut page, "state.unread.general === 1");
         page.eval("back", "document.querySelector('[data-channel=general]').click();");
         page.resolve();
         assert_eq!(
             js(&page, "[...document.querySelectorAll('#messages .message')].slice(-2).map((m) => m.querySelector('.text').innerHTML).join(' / ')"),
-            r#"hello <b>world</b> <span class="mention">@ana</span> / On it! I'll take a look after lunch."#
+            r#"hello <b>world</b> <span class="mention">@ana</span>  / On it! I'll take a look after lunch."#
         );
         let posted = crate::notify::POSTED.with(|p| p.borrow().clone());
         assert_eq!(posted.iter().map(|(_, title, _)| title.as_str()).collect::<Vec<_>>(), ["ana in #general"]);

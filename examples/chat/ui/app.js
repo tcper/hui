@@ -1,6 +1,6 @@
 const $ = (id) => document.getElementById(id);
 const list = $("list");
-const input = $("input");
+const input = $("input"); // <hui-composer>
 
 const state = {
   channels: [],
@@ -15,6 +15,13 @@ const state = {
 let ws;
 
 const escape = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const color = (user) => `hsl(${[...user].reduce((h, c) => h + c.charCodeAt(0) * 47, 0) % 360}, 50%, 45%)`;
+const clock = (t) => {
+  const m = Math.floor(t / 60) % 1440;
+  return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+};
+
+// Messages from people other than you are plain text with *bold*-style markers.
 const format = (text) =>
   escape(text)
     .replace(/`([^`\n]+)`/g, "<code>$1</code>")
@@ -22,11 +29,36 @@ const format = (text) =>
     .replace(/(^|\s)_([^_\n]+)_/g, "$1<i>$2</i>")
     .replace(/@(\w+)/g, '<span class="mention">@$1</span>')
     .replace(/\n/g, "<br>");
-const color = (user) => `hsl(${[...user].reduce((h, c) => h + c.charCodeAt(0) * 47, 0) % 360}, 50%, 45%)`;
-const clock = (t) => {
-  const m = Math.floor(t / 60) % 1440;
-  return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
-};
+
+// Messages sent from the composer carry its blocks.
+function render(blocks) {
+  const inline = (content) =>
+    content
+      .map((item) => {
+        if (item.chip) return `<span class="mention">${escape(item.chip.label)}</span>`;
+        let html = escape(item.text).replace(/\n/g, "<br>");
+        if (item.code) html = `<code>${html}</code>`;
+        if (item.strike) html = `<s>${html}</s>`;
+        if (item.italic) html = `<i>${html}</i>`;
+        if (item.bold) html = `<b>${html}</b>`;
+        if (item.link) html = `<a href="${escape(item.link)}">${html}</a>`;
+        return html;
+      })
+      .join("");
+  let html = "";
+  blocks.forEach((b, i) => {
+    const prev = blocks[i - 1]?.type, next = blocks[i + 1]?.type;
+    if (b.type === "code") html += `<pre>${escape(b.text)}</pre>`;
+    else if (b.type === "bullet" || b.type === "number") {
+      const tag = b.type === "bullet" ? "ul" : "ol";
+      if (prev !== b.type) html += `<${tag}>`;
+      html += `<li style="margin-left:${b.indent * 1.5}em">${inline(b.content)}</li>`;
+      if (next !== b.type) html += `</${tag}>`;
+    } else if (b.type === "quote") html += `<blockquote>${inline(b.content)}</blockquote>`;
+    else html += (i ? "<br>" : "") + inline(b.content);
+  });
+  return html;
+}
 
 function messageElement(m) {
   const el = document.createElement("div");
@@ -35,7 +67,7 @@ function messageElement(m) {
   el.innerHTML = `<div class="avatar" style="background:${color(m.user)}">${escape(m.user[0].toUpperCase())}</div>
     <div class="body">
       <div class="meta"><span class="user">${escape(m.user)}</span><span class="time">${clock(m.time)}</span></div>
-      <div class="text">${format(m.text)}</div>
+      <div class="text">${m.blocks ? render(m.blocks) : format(m.text)}</div>
       ${m.image ? `<img class="image" src="${m.image}">` : ""}
     </div>`;
   return el;
@@ -138,65 +170,93 @@ new IntersectionObserver((entries) => {
   }
 }, { root: list, rootMargin: "200px 0px 0px 0px" }).observe($("top"));
 
-function send() {
-  const text = input.value.trim();
-  if (!text && !state.image) return;
-  ws.send(JSON.stringify({ type: "send", channel: state.current, text, image: state.image }));
-  input.value = "";
-  input.rows = 1;
+// The composer: Enter (submit) sends its blocks.
+input.addEventListener("submit", () => {
+  if (input.isEmpty && !state.image) return;
+  ws.send(JSON.stringify({ type: "send", channel: state.current, text: input.text, blocks: input.isEmpty ? null : input.value, image: state.image }));
+  input.clear();
   attach(null);
-}
+});
 
-// @mention completion: the word before the caret, if it starts with @.
-let mention = null;
-function findMention() {
-  const caret = input.selectionStart;
-  const m = /(^|\s)@(\w*)$/.exec(input.value.slice(0, caret));
-  const names = m ? state.people.filter((p) => p.startsWith(m[2].toLowerCase())) : [];
-  mention = names.length ? { start: caret - m[2].length - 1, end: caret, names, pick: 0 } : null;
-  const box = $("mentions");
-  box.hidden = !mention;
-  if (mention) {
-    box.replaceChildren(
-      ...names.map((name, i) => {
-        const el = document.createElement("div");
-        el.className = i === mention.pick ? "option picked" : "option";
-        el.textContent = "@" + name;
-        el.addEventListener("mousedown", (e) => { e.preventDefault(); complete(name); });
-        return el;
-      }),
-    );
-  }
+// The toolbar: commands, and pressed states that follow the caret.
+for (const button of document.querySelectorAll("#toolbar button")) {
+  button.addEventListener("click", () => {
+    if (button.dataset.style) input.toggle(button.dataset.style);
+    else if (button.dataset.block) input.setBlock(button.dataset.block);
+    else if (button.hasAttribute("data-link")) {
+      $("url").hidden = false;
+      $("url").focus();
+      return;
+    }
+    input.focus();
+  });
 }
-function complete(name) {
-  input.setRangeText(`@${name} `, mention.start, mention.end, "end");
-  mention = null;
-  $("mentions").hidden = true;
+$("url").addEventListener("keydown", (e) => {
+  if (e.key === "Escape" || e.key === "Enter") {
+    e.preventDefault();
+    if (e.key === "Enter" && $("url").value) input.link($("url").value);
+    $("url").value = "";
+    $("url").hidden = true;
+    input.focus();
+  }
+});
+input.addEventListener("formatchange", () => {
+  const f = input.formats;
+  for (const button of document.querySelectorAll("#toolbar button")) {
+    const on = button.dataset.style ? f[button.dataset.style] : button.dataset.block ? f.block === button.dataset.block : !!f.link;
+    button.classList.toggle("on", !!on);
+  }
+});
+
+// Autocomplete: @people, #channels, :emoji. The composer says what was typed and where;
+// the list here picks, and complete() puts the choice in.
+const EMOJI = { smile: "😄", tada: "🎉", thumbsup: "👍", heart: "❤️", eyes: "👀", fire: "🔥", rocket: "🚀", wave: "👋" };
+let suggestions = null;
+function suggest(choices) {
+  suggestions = choices.length ? { choices, pick: 0 } : null;
+  const box = $("mentions");
+  box.hidden = !suggestions;
+  box.replaceChildren(
+    ...choices.map((choice, i) => {
+      const el = document.createElement("div");
+      el.className = i === 0 ? "option picked" : "option";
+      el.textContent = choice.label;
+      el.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        pick(choice);
+      });
+      return el;
+    }),
+  );
+}
+function pick(choice) {
+  input.complete(choice.value);
+  suggest([]);
   input.focus();
 }
-
-input.addEventListener("input", () => {
-  input.rows = Math.min(6, input.value.split("\n").length);
-  findMention();
+input.addEventListener("trigger", (e) => {
+  const { char, query } = e.detail;
+  const q = query.toLowerCase();
+  if (char === "@") suggest(state.people.filter((p) => p.startsWith(q)).map((p) => ({ label: "@" + p, value: { kind: "user", id: p, label: "@" + p } })));
+  else if (char === "#") suggest(state.channels.filter((c) => c.id.startsWith(q)).map((c) => ({ label: "#" + c.id, value: { kind: "channel", id: c.id, label: "#" + c.id } })));
+  else if (char === ":" && q) suggest(Object.entries(EMOJI).filter(([name]) => name.startsWith(q)).map(([name, emoji]) => ({ label: `${emoji} :${name}:`, value: emoji })));
+  else suggest([]);
 });
+// While the list is open, its keys come before the composer's.
 input.addEventListener("keydown", (e) => {
-  if (mention && /^(ArrowDown|ArrowUp)$/.test(e.key)) {
+  if (!suggestions) return;
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
     e.preventDefault();
-    mention.pick = (mention.pick + (e.key === "ArrowDown" ? 1 : mention.names.length - 1)) % mention.names.length;
-    [...$("mentions").children].forEach((el, i) => (el.className = i === mention.pick ? "option picked" : "option"));
-  } else if (mention && /^(Enter|Tab)$/.test(e.key) && !e.isComposing) {
+    const n = suggestions.choices.length;
+    suggestions.pick = (suggestions.pick + (e.key === "ArrowDown" ? 1 : n - 1)) % n;
+    [...$("mentions").children].forEach((el, i) => (el.className = i === suggestions.pick ? "option picked" : "option"));
+  } else if ((e.key === "Enter" || e.key === "Tab") && !e.isComposing) {
     e.preventDefault();
-    complete(mention.names[mention.pick]);
-  } else if (e.key === "Escape" && mention) {
-    mention = null;
-    $("mentions").hidden = true;
-  } else if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
-    // Enter that confirms an input method's word (isComposing) does not send.
-    e.preventDefault();
-    send();
-  }
+    pick(suggestions.choices[suggestions.pick]);
+  } else if (e.key === "Escape") suggest([]);
 });
 
+// Attachments: a pasted or dropped image.
 async function attach(file) {
   state.image = null;
   const box = $("attachment");
@@ -218,10 +278,7 @@ const imageIn = (files) => [...files].find((f) => f.type.startsWith("image/") ||
 
 input.addEventListener("paste", (e) => {
   const image = imageIn(e.clipboardData.files);
-  if (image) {
-    e.preventDefault();
-    attach(image);
-  }
+  if (image) attach(image);
 });
 document.addEventListener("dragover", (e) => {
   if (!e.dataTransfer.types.includes("Files")) return;

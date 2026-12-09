@@ -20,8 +20,23 @@
     <div id="mentions" hidden></div>
     <div id="composer">
       <div id="attachment" hidden></div>
-      <textarea id="input" rows="1"></textarea>
-      <p class="hint"><b>Enter</b> sends, <b>Shift+Enter</b> adds a line. <code>*bold*</code> <code>_italic_</code> <code>`code`</code>, @ to mention, paste or drop an image.</p>
+      <div id="box">
+        <div id="toolbar">
+          <button data-style="bold" title="Bold (Cmd+B)"><b>B</b></button>
+          <button data-style="italic" title="Italic (Cmd+I)"><i>I</i></button>
+          <button data-style="strike" title="Strikethrough (Cmd+Shift+X)"><s>S</s></button>
+          <button data-style="code" title="Code (Cmd+Shift+C)"><code>&lt;/&gt;</code></button>
+          <button data-link title="Link">🔗</button>
+          <span class="divider"></span>
+          <button data-block="bullet" title="Bulleted list (Cmd+Shift+8)">•≡</button>
+          <button data-block="number" title="Numbered list (Cmd+Shift+7)">1≡</button>
+          <button data-block="quote" title="Quote (Cmd+Shift+9)">❝</button>
+          <button data-block="code" title="Code block">{ }</button>
+          <input id="url" placeholder="Paste a link, then Enter" hidden>
+        </div>
+        <hui-composer id="input" triggers="@#:"></hui-composer>
+      </div>
+      <p class="hint"><b>Enter</b> sends, <b>Shift+Enter</b> adds a line. Type <code>*bold*</code>, <code>- </code> for a list, <code>@</code> to mention, <code>:</code> for emoji, or paste and drop images.</p>
     </div>
   </main>
   <div id="drop" hidden>Drop an image to attach it</div>

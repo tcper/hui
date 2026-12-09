@@ -261,7 +261,7 @@
     const d = mapRuns(doc, sel, (item) => {
       if (style !== "code" && item.code) return item;
       const { [style]: _, ...rest } = item;
-      return on ? { ...styles({ ...rest, [style]: true }), text: item.text } : rest;
+      return on ? { text: item.text, ...styles({ ...rest, [style]: true }) } : rest;
     });
     return { doc: d, sel };
   }
