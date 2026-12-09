@@ -295,6 +295,16 @@ fn bind<'js>(ctx: &Ctx<'js>, doc: &SharedDoc, open_select: &Rc<Cell<Option<NodeI
         d.scroll_into_view(nid(id), behavior, pos(&block, P::Start), pos(&inline, P::Nearest));
     });
     native!("observeResize", |d, id: f64, on: bool| if on { d.observe_resize(nid(id)) } else { d.unobserve_resize(nid(id)) });
+    native!("rangeRects", |d, start: f64, start_offset: f64, end: f64, end_offset: f64| {
+        d.handle_messages();
+        d.resolve(ANIM_TIME.get());
+        crate::geometry::range_rects(d, (nid(start), start_offset as usize), (nid(end), end_offset as usize))
+    });
+    native!("caretAt", |d, x: f64, y: f64| {
+        d.handle_messages();
+        d.resolve(ANIM_TIME.get());
+        crate::geometry::caret_at(d, x as f32, y as f32).map_or(vec![], |(id, offset)| vec![jid(id), offset as f64])
+    });
     native!("value", |d, id: f64| {
         let el = d.get_node(nid(id)).and_then(|n| n.element_data());
         el.and_then(|e| e.text_input_data().map(|t| t.editor.raw_text().to_string()))
@@ -1821,6 +1831,52 @@ mod tests {
         page.eval("select", "t.select();");
         assert_eq!(js(&page, "t.selectionEnd"), "15");
         assert!(page.errors.is_empty(), "{:?}", page.errors);
+    }
+
+    const WRAPPING_P: &str = r#"<style>body { margin: 0 } p { margin: 8px; width: 120px; padding-left: 20px; font: 16px/20px sans-serif; white-space: pre-wrap }</style>
+        <div id="box" style="height: 60px; overflow: auto"><p id="p">hello <b>bold</b> world and more words to wrap</p><div style="height: 400px"></div></div>
+        <script>
+            window.p = document.getElementById("p");
+            window.first = p.firstChild;
+            window.boldText = p.querySelector("b").firstChild;
+            window.last = p.lastChild;
+            window.rect = (r) => [r.x, r.y, r.width, r.height].map(Math.round).join(",");
+            window.range = (a, ao, b, bo) => { const r = document.createRange(); r.setStart(a, ao); r.setEnd(b, bo); return r; };
+        </script>"#;
+
+    #[test]
+    fn range_rects_cover_each_line_and_a_collapsed_range_is_a_caret() {
+        let mut page = Page::load(WRAPPING_P, Files::Embedded(vec![]), "hui-test-range").unwrap();
+        page.resolve();
+        let lines = js(&page, "range(first, 0, last, last.length).getClientRects().length");
+        assert!(lines.parse::<usize>().unwrap() >= 2, "{lines}");
+        assert_eq!(js(&page, "range(first, 0, last, last.length).getClientRects().every((r) => Math.round(r.height) === 20)"), "true");
+        assert_eq!(js(&page, "Math.round(range(first, 0, last, last.length).getClientRects()[0].y) === Math.round(p.getBoundingClientRect().top)"), "true");
+        let caret = js(&page, "JSON.stringify((() => { const r = range(first, 2, first, 2); const rs = r.getClientRects(); return { n: rs.length, w: rs[0].width, right: rs[0].x > p.getBoundingClientRect().left, collapsed: r.collapsed }; })())");
+        assert_eq!(caret, r#"{"n":1,"w":0,"right":true,"collapsed":true}"#);
+        assert!(page.errors.is_empty(), "{:?}", page.errors);
+    }
+
+    #[test]
+    fn caret_position_from_point_finds_the_text_node_and_offset() {
+        let mut page = Page::load(WRAPPING_P, Files::Embedded(vec![]), "hui-test-caret-point").unwrap();
+        page.resolve();
+        let hit = js(&page, "(() => { const r = range(boldText, 1, boldText, 1).getBoundingClientRect(); const c = document.caretPositionFromPoint(r.x + 1, r.y + 10); return (c.offsetNode === boldText) + ' ' + c.offset; })()");
+        assert_eq!(hit, "true 1");
+        let line2 = js(&page, "(() => { const rs = range(first, 0, last, last.length).getClientRects(); const c = document.caretPositionFromPoint(rs[1].x - 10, rs[1].y + 10); const r = range(c.offsetNode, c.offset, c.offsetNode, c.offset).getBoundingClientRect(); return (r.y === rs[1].y) + ' ' + (Math.abs(r.x - rs[1].x) < 1); })()");
+        assert_eq!(line2, "true true", "a point in the padding left of line 2 gives the start of line 2");
+        assert!(page.errors.is_empty(), "{:?}", page.errors);
+    }
+
+    #[test]
+    fn range_rects_work_inside_a_scrolled_container() {
+        let mut page = Page::load(WRAPPING_P, Files::Embedded(vec![]), "hui-test-range-scroll").unwrap();
+        page.resolve();
+        let before = js(&page, "range(first, 0, first, 0).getBoundingClientRect().y");
+        page.eval("scroll", "document.getElementById('box').scrollTop = 20;");
+        page.resolve();
+        let after = js(&page, "range(first, 0, first, 0).getBoundingClientRect().y");
+        assert_eq!(before.parse::<f64>().unwrap() - after.parse::<f64>().unwrap(), 20.0);
     }
 
     fn run_until(page: &mut Page, expr: &str) {

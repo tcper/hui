@@ -127,7 +127,9 @@
     });
   }
 
-  class Text extends Node {}
+  class Text extends Node {
+    get length() { return this.data.length; }
+  }
   class Comment extends Node {}
 
   class ClassList {
@@ -1039,6 +1041,31 @@
     for (const fn of [...(rustListeners.get(name) ?? [])]) fn(data);
   };
 
+  // A range for measuring text: start and end positions, and the rectangles between them
+  // from layout. Not live: it does not follow changes to the document.
+  const domRect = (x, y, width, height) => ({ x, y, width, height, left: x, top: y, right: x + width, bottom: y + height });
+  class Range {
+    constructor() { this.startContainer = this.endContainer = document; this.startOffset = this.endOffset = 0; }
+    setStart(node, offset) { this.startContainer = node; this.startOffset = offset; }
+    setEnd(node, offset) { this.endContainer = node; this.endOffset = offset; }
+    collapse(toStart = false) {
+      if (toStart) this.setEnd(this.startContainer, this.startOffset);
+      else this.setStart(this.endContainer, this.endOffset);
+    }
+    get collapsed() { return this.startContainer === this.endContainer && this.startOffset === this.endOffset; }
+    getClientRects() {
+      const n = D.rangeRects(this.startContainer.__id, this.startOffset, this.endContainer.__id, this.endOffset);
+      const rects = [];
+      for (let i = 0; i < n.length; i += 4) rects.push(domRect(n[i], n[i + 1], n[i + 2], n[i + 3]));
+      return rects;
+    }
+    getBoundingClientRect() {
+      const rs = this.getClientRects();
+      if (!rs.length) return domRect(0, 0, 0, 0);
+      const x = Math.min(...rs.map((r) => r.left)), y = Math.min(...rs.map((r) => r.top));
+      return domRect(x, y, Math.max(...rs.map((r) => r.right)) - x, Math.max(...rs.map((r) => r.bottom)) - y);
+    }
+  }
   class DOMException extends Error {
     constructor(message = "", name = "Error") { super(message); this.name = name; }
   }
@@ -1138,7 +1165,7 @@
       else t.dispatchEvent(new CloseEvent("close", { code: a, reason: b, wasClean: c }));
     }
   };
-  Object.assign(globalThis, { WebSocket, EventSource, MessageEvent, CloseEvent, DOMException });
+  Object.assign(globalThis, { WebSocket, EventSource, MessageEvent, CloseEvent, DOMException, Range });
 
   const b64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
   globalThis.btoa = (s) => {
@@ -1421,6 +1448,11 @@
   globalThis.scrollBy = (x, y) => document.documentElement.scrollBy(x, y);
   Object.defineProperty(document, "scrollingElement", { get: () => document.documentElement });
   document.hasFocus = () => H.hasFocus();
+  document.createRange = () => new Range();
+  document.caretPositionFromPoint = (x, y) => {
+    const [id, offset] = D.caretAt(x, y);
+    return id === undefined ? null : { offsetNode: wrap(id), offset };
+  };
   globalThis.alert = (m) => console.log("[alert] " + m);
   globalThis.confirm = () => true;
   globalThis.prompt = () => null;

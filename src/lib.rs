@@ -163,6 +163,7 @@
 
 mod dom;
 mod files;
+mod geometry;
 mod notify;
 mod render;
 mod socket;
