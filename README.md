@@ -74,6 +74,7 @@ hui run examples/frameworks/react    # the same idea in React 18
 hui run examples/frameworks/vue      # ... in Vue 3
 hui run examples/frameworks/preact   # ... in Preact
 hui run examples/showcase            # grid, flex, custom properties, calc()
+cargo run --example chat             # a Slack-style chat client with its own local server
 ```
 
 ### What the examples look like
@@ -84,6 +85,10 @@ Each image is a real `hui` window, rendered offscreen with `hui shot`.
 |---|---|
 | <img src="https://raw.githubusercontent.com/tcper/hui/main/docs/showcase.png" alt="The showcase example: a header with links, a three-column grid of cards with styled text, a red and black list, a wide card with an orange circle, and primary and secondary buttons" width="420"> | <img src="https://raw.githubusercontent.com/tcper/hui/main/docs/login.png" alt="The login example: email, masked password, role select, plan radios, a remember-me checkbox, a bio and an experience slider" width="300"> |
 | Grid, flex, custom properties, `calc()`, lists and buttons. | Every common form control, with validation and `FormData`. |
+
+| `examples/chat` | |
+| <img src="https://raw.githubusercontent.com/tcper/hui/main/docs/chat.png" alt="The chat example: a purple sidebar with three channels and an unread count, a list of messages with avatars, a sent message with bold text, a code span and a highlighted mention, and a composer showing an @mention completion" width="420"> | |
+| Channels, 10,000 messages of history over `WebSocket`, a composer with @mentions, pasted images and notifications. | |
 
 The todo example is the image at the top. `examples/frameworks` has the same todo app in React, Vue and Preact.
 
@@ -250,6 +255,7 @@ examples/
 ├── todo/           A todo app, also used as a test
 ├── frameworks/     The same todo app in Preact, Vue and React, also used as a test
 ├── native/         A Rust app whose page calls Rust commands (`cargo run --example native`)
+├── chat/           A Slack-style client and its local chat server (`cargo run --example chat`)
 └── showcase/       A CSS layout showcase
 ```
 
@@ -297,6 +303,10 @@ Issues and pull requests are welcome.
 - Files dragged onto the window from Finder send `dragenter`, `dragover`, `dragleave` and `drop` events. A drop's `dataTransfer.files` can be read like files from a file input.
 - `Notification` (with `requestPermission`, `tag`, and `click`, `show` and `close` events) posts macOS notifications, and `navigator.setAppBadge(n)` puts a count on the dock icon. In a bundled app (`hui bundle`), clicking a notification brings the window forward and fires `click`. `hui run` and `hui dev` show notifications through `osascript`, which cannot report clicks, because macOS only lets bundled apps use its notification center.
 - Input methods (Chinese, Japanese, Korean) send `compositionstart`, `compositionupdate` and `compositionend`, and `keydown` and `input` events during a composition have `isComposing` set. A chat box can then tell the Enter that confirms a word from the Enter that sends.
+- `examples/chat`: a Slack-style client with its own local chat server. It has channels with unread counts, 10,000 messages of history that load as you scroll up, and a `<textarea>` composer: Enter sends, but not the Enter that confirms an input-method word. The composer also does @mention completion, `*bold*`/`_italic_`/`` `code` ``, pasted or dropped images, and notifications. A test drives it headless against the same server.
+- Backgrounds and borders of inline elements are drawn (a `<code>` span, a highlighted mention, a link with a background).
+- An exception in an event listener or observer callback is reported like any uncaught error (red bar and terminal), with its message. It was printed to stdout without the message.
+- `replaceChildren` and `document.hasFocus()`.
 - Text fields have `selectionStart`, `selectionEnd`, `selectionDirection`, `setSelectionRange`, `select()` and `setRangeText`, for features such as @mention completion in a `<textarea>`.
 - Long pages are fast: only what is inside the window (or a scroll container's visible area) is drawn, and layout reruns only when an event handler or observer changed the DOM. With 10,000 chat messages, drawing a frame went from 112 ms to 1 ms, and a scroll frame takes about 6 ms.
 

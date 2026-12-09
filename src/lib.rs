@@ -983,6 +983,7 @@ impl Render for View {
         let size = window.viewport_size();
         self.page.set_viewport(f32::from(size.width) as u32, f32::from(size.height) as u32, window.scale_factor());
         self.serve_clipboard(cx);
+        self.page.window_active.set(window.is_window_active());
         // A file drag that left the window without a drop
         if !cx.has_active_drag() && let Some(event) = self.drag.take() {
             self.page.handle(UiEvent::DragLeave(event));
@@ -1160,7 +1161,75 @@ impl Render for View {
 }
 
 #[cfg(test)]
+#[path = "../examples/chat/server.rs"]
+mod chat_server;
+
+#[cfg(test)]
 mod tests {
+    /// The chat example against its own server: history loads and older pages load on
+    /// scroll, a message with formatting and a mention is sent, the reply arrives while
+    /// another channel is open, and that raises the unread count and a notification.
+    #[test]
+    fn the_chat_example_loads_history_sends_messages_and_notifies() {
+        use blitz_traits::events::{BlitzKeyEvent, KeyState, UiEvent};
+        let url = super::chat_server::start();
+        let ui = |f: &str| std::fs::read_to_string(format!("{}/examples/chat/ui/{f}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let app = super::App::new(ui("index.html"))
+            .file("app.js", ui("app.js"))
+            .file("style.css", ui("style.css"))
+            .command("server", move |_: ()| url.clone());
+        let mut page = app.page().0.unwrap();
+        page.bridge.bell_rx.borrow_mut().take();
+        page.set_viewport(1000, 700, 1.0);
+        let js = |page: &super::Page, expr: &str| page.eval_string(expr);
+        let wait = |page: &mut super::Page, expr: &str| {
+            for _ in 0..1000 {
+                page.tick();
+                page.resolve();
+                if js(page, expr) == "true" {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            panic!("timed out waiting for {expr}: {:?}", page.errors);
+        };
+        let count = "document.querySelectorAll('#messages .message').length";
+
+        wait(&mut page, &format!("{count} === 50 && list.scrollTop > 0"));
+        assert_eq!(js(&page, "document.querySelector('#messages .message:last-child .text').textContent"), js(&page, "'' + state.messages.general.at(-1).text"));
+        assert_eq!(js(&page, "list.scrollTop + list.clientHeight === list.scrollHeight"), "true", "opens at the newest message");
+
+        page.eval("scroll", "list.scrollTop = 0;");
+        wait(&mut page, &format!("{count} === 100"));
+        assert_eq!(js(&page, "list.scrollTop > 0"), "true", "the messages on screen stay put while older ones load above");
+
+        page.eval("type", "input.focus(); input.value = 'hello *world* @ana';");
+        let enter = |state| BlitzKeyEvent {
+            key: keyboard_types::Key::Named(keyboard_types::NamedKey::Enter),
+            code: keyboard_types::Code::Enter,
+            modifiers: Default::default(),
+            location: keyboard_types::Location::Standard,
+            is_auto_repeating: false,
+            is_composing: false,
+            state,
+            text: None,
+        };
+        page.handle(UiEvent::KeyDown(enter(KeyState::Pressed)));
+        page.handle(UiEvent::KeyUp(enter(KeyState::Released)));
+        assert_eq!(js(&page, "input.value"), "", "Enter sends and clears the composer");
+        page.eval("switch", "document.querySelector('[data-channel=random]').click();");
+        wait(&mut page, "state.unread.general === 1");
+        page.eval("back", "document.querySelector('[data-channel=general]').click();");
+        page.resolve();
+        assert_eq!(
+            js(&page, "[...document.querySelectorAll('#messages .message')].slice(-2).map((m) => m.querySelector('.text').innerHTML).join(' / ')"),
+            r#"hello <b>world</b> <span class="mention">@ana</span> / On it! I'll take a look after lunch."#
+        );
+        let posted = crate::notify::POSTED.with(|p| p.borrow().clone());
+        assert_eq!(posted.iter().map(|(_, title, _)| title.as_str()).collect::<Vec<_>>(), ["ana in #general"]);
+        assert!(page.errors.is_empty(), "{:?}", page.errors);
+    }
+
     #[test]
     fn an_embedded_vite_build_runs_with_its_assets() {
         static UI: include_dir::Dir = include_dir::include_dir!("$CARGO_MANIFEST_DIR/examples/vite/vanilla/dist");

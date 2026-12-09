@@ -71,6 +71,7 @@
     replaceChild(next, old) { this.insertBefore(next, old); D.remove(old.__id); return old; }
     remove() { D.remove(this.__id); }
     append(...nodes) { for (const n of nodes) this.appendChild(typeof n === "string" ? document.createTextNode(n) : n); }
+    replaceChildren(...nodes) { while (this.firstChild) this.removeChild(this.firstChild); this.append(...nodes); }
     prepend(...nodes) { const first = this.firstChild; for (const n of nodes) this.insertBefore(typeof n === "string" ? document.createTextNode(n) : n, first); }
     before(...nodes) { const p = this.parentNode; for (const n of nodes) p.insertBefore(typeof n === "string" ? document.createTextNode(n) : n, this); }
     after(...nodes) { const p = this.parentNode, next = this.nextSibling; for (const n of nodes) p.insertBefore(typeof n === "string" ? document.createTextNode(n) : n, next); }
@@ -439,7 +440,7 @@
       try {
         l.fn.call(event.currentTarget, event);
       } catch (e) {
-        console.error(e && e.stack ? e.stack : String(e));
+        reportError(e);
       }
       if (event.__stopNow) return;
     }
@@ -448,7 +449,7 @@
       try {
         new Function("event", inline).call(event.currentTarget, event);
       } catch (e) {
-        console.error(e && e.stack ? e.stack : String(e));
+        reportError(e);
       }
     }
   };
@@ -720,6 +721,9 @@
 
   const print = (...a) => D.log(a.map((x) => (typeof x === "object" && x !== null ? JSON.stringify(x) : String(x))).join(" "));
   globalThis.console = { log: print, info: print, warn: print, error: print, debug: print };
+  // An exception in a listener or callback: shown like any uncaught error, and the other
+  // listeners still run.
+  globalThis.reportError = (e) => H.reportError(e && e.stack ? `${e}\n${e.stack}`.trimEnd() : String(e));
   globalThis.window = globalThis;
   globalThis.self = globalThis;
   globalThis.document = document;
@@ -1054,7 +1058,7 @@
       event.target = event.currentTarget = this;
       const call = (fn) => {
         try { typeof fn === "function" ? fn.call(this, event) : fn.handleEvent(event); }
-        catch (e) { console.error(e && e.stack ? e.stack : String(e)); }
+        catch (e) { reportError(e); }
       };
       if (this["on" + event.type]) call(this["on" + event.type]);
       for (const l of (this.__l?.[event.type] ?? []).slice()) {
@@ -1402,7 +1406,7 @@
       io.__check(time);
       const records = io.takeRecords();
       if (!records.length) continue;
-      try { io.__cb(records, io); } catch (e) { console.error(e && e.stack ? e.stack : String(e)); }
+      try { io.__cb(records, io); } catch (e) { reportError(e); }
     }
   };
   Object.assign(globalThis, { MutationObserver: NoopObserver, ResizeObserver, IntersectionObserver });
@@ -1416,6 +1420,7 @@
   globalThis.scroll = globalThis.scrollTo;
   globalThis.scrollBy = (x, y) => document.documentElement.scrollBy(x, y);
   Object.defineProperty(document, "scrollingElement", { get: () => document.documentElement });
+  document.hasFocus = () => H.hasFocus();
   globalThis.alert = (m) => console.log("[alert] " + m);
   globalThis.confirm = () => true;
   globalThis.prompt = () => null;

@@ -253,7 +253,44 @@ Exit: a fresh `npm create vite` React app goes `npm i -D hui-rs` → `npx hui de
 Not in scope: Vite's dev server with hot module replacement, which needs modules over HTTP
 and WebSockets. Rebuild-on-save with reload covers development for now.
 
-## Phase 7: chat apps
+## Phase 7: chat apps — done
+
+Result: `examples/chat` is a Slack-style client against its own local server, and a test
+drives it headless. It covers:
+- channels with unread counts
+- live messages over `WebSocket`
+- a 10,000-message history that loads as you scroll up
+- a `<textarea>` composer with @mention completion, formatting, and pasted or dropped images
+- notifications and a dock badge
+
+Per item:
+1. `WebSocket` and `EventSource` work.
+2. Scrolling APIs work, plus real `IntersectionObserver` and `ResizeObserver`.
+3. Only visible boxes are drawn: one frame of 10,000 messages went from 112 ms to 1 ms, and a
+   scroll frame takes about 6 ms.
+4. The rich composer was moved to phase 8. The example uses a `<textarea>`, with the new
+   `selectionStart`/`setSelectionRange`/`setRangeText`.
+5. Input methods send composition events, and `isComposing` is set during a composition.
+6. Color emoji already worked.
+7. `Notification` and `navigator.setAppBadge` work.
+8. The clipboard works (`navigator.clipboard`, `paste` events with images), and so do dropped
+   files.
+
+Found on the way:
+- Copy and paste did nothing in text fields.
+- `getBoundingClientRect` was wrong inside scrolled elements.
+- Exceptions in listeners were nearly invisible.
+- Inline elements drew no background.
+- `replaceChildren` was missing.
+
+Not checked:
+- **In a real window:** pasting, dropping files, clicking a notification, and a real Chinese
+  or Japanese input method. Each is tested headless, against simulated input.
+- **`osascript` limits:** outside a bundle, notifications use `osascript` and report no clicks.
+- **The rest of each frame:** Blitz still walks the whole tree on every frame (4-5 ms at
+  10,000 messages).
+
+The plan:
 
 Goal: a Slack-style client (channels, a live message stream, a rich composer, notifications)
 can be built in hui with ordinary web code, and stays smooth with long histories.
@@ -283,6 +320,21 @@ mentions and pasted images, CJK input, and notifications. CI runs it headless an
 messages arrive, scroll loads history, and the composer sends formatted text.
 
 Not in scope: audio and video (calls, huddles, voice clips), `<canvas>`, and Windows or Linux.
+
+## Phase 8: rich text editing
+
+Goal: rich text editors run in hui, so a composer or document app can use one.
+
+- `contenteditable`: a caret and a selection drawn in rich text, placing the caret by click
+  and drag, typing, deleting, arrows and line breaks, and IME input, all inside editable
+  elements.
+- The Selection and Range APIs (`getSelection`, `createRange`, `selectionchange`), and
+  `beforeinput` with `inputType` and `getTargetRanges`.
+- `MutationObserver`, which editors use to notice DOM changes. It does nothing today.
+- Copy and paste of rich text (`text/html`) in editable content.
+
+Exit: Lexical's (or TipTap's) basic demo runs: type, bold, make a list, undo, paste. The chat
+example's composer then moves to it.
 
 ## Related work
 

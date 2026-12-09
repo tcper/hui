@@ -1,0 +1,30 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>hui chat</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <aside id="sidebar">
+    <h1>hui chat</h1>
+    <nav id="channels"></nav>
+    <p id="status">Connecting…</p>
+  </aside>
+  <main>
+    <header id="title"></header>
+    <div id="list">
+      <p id="top">Loading older messages…</p>
+      <div id="messages"></div>
+    </div>
+    <div id="mentions" hidden></div>
+    <div id="composer">
+      <div id="attachment" hidden></div>
+      <textarea id="input" rows="1"></textarea>
+      <p class="hint"><b>Enter</b> sends, <b>Shift+Enter</b> adds a line. <code>*bold*</code> <code>_italic_</code> <code>`code`</code>, @ to mention, paste or drop an image.</p>
+    </div>
+  </main>
+  <div id="drop" hidden>Drop an image to attach it</div>
+  <script src="app.js"></script>
+</body>
+</html>

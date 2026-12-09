@@ -730,8 +730,12 @@ pub struct Page {
     pub bridge: Rc<Bridge>,
     pub files: Arc<Files>,
     pub shell: Arc<Shell>,
+    /// Whether the window is the active one, for `document.hasFocus()`.
+    pub window_active: Rc<Cell<bool>>,
     /// Promises rejected with no handler yet, by promise, reported once jobs have run.
     unhandled: Rc<RefCell<Vec<(usize, String)>>>,
+    /// Exceptions that listeners and callbacks threw, passed to `reportError`.
+    thrown: Rc<RefCell<Vec<String>>>,
     js: JsContext,
     _rt: Runtime,
 }
@@ -886,6 +890,8 @@ impl Page {
         let (fetch_tx, fetch_rx) = mpsc::channel();
         let fetches = Rc::new(Cell::new(0));
         let conns = Rc::new(RefCell::new(Conns::default()));
+        let window_active = Rc::new(Cell::new(true));
+        let thrown = Rc::new(RefCell::new(vec![]));
         let open_select = Rc::new(Cell::new(None));
         let (pick_files, picked) = (Rc::new(Cell::new(None)), Rc::new(RefCell::new(HashSet::new())));
         js.with(|ctx| {
@@ -895,10 +901,15 @@ impl Page {
             bind_bridge(&ctx, &bridge)?;
             bind_conns(&ctx, &bridge, &conns)?;
             bind_clipboard(&ctx, &shell)?;
-            bind_notifications(&ctx, &bridge)
+            bind_notifications(&ctx, &bridge)?;
+            let active = window_active.clone();
+            let host: Object = ctx.globals().get("__host")?;
+            host.set("hasFocus", Function::new(ctx.clone(), move || active.get())?)?;
+            let t = thrown.clone();
+            host.set("reportError", Function::new(ctx.clone(), move |message: String| t.borrow_mut().push(message))?)
         })
         .map_err(|e| e.to_string())?;
-        let mut page = Page { doc, errors: vec![], title, timers, fetch_rx, fetches, conns, open_select, pick_files, picked, bridge, files: files.clone(), shell, unhandled, js, _rt: rt };
+        let mut page = Page { doc, errors: vec![], title, timers, fetch_rx, fetches, conns, open_select, pick_files, picked, bridge, files: files.clone(), shell, window_active, unhandled, thrown, js, _rt: rt };
         page.eval("prelude.js", PRELUDE);
         for (src, inline, module) in classic.into_iter().chain(deferred) {
             let (name, code) = match src {
@@ -970,6 +981,9 @@ impl Page {
                 }
             }
         });
+        for message in self.thrown.borrow_mut().drain(..) {
+            self.errors.push(format!("Uncaught {message}"));
+        }
         for (_, message) in self.unhandled.borrow_mut().drain(..) {
             self.errors.push(format!("Uncaught (in promise) {message}"));
         }
@@ -1026,6 +1040,12 @@ impl Page {
             Ok(_) => {}
             Err(e) => self.errors.push(e),
         }
+    }
+
+    /// Evaluates a script expression to a string, for tests.
+    #[cfg(test)]
+    pub fn eval_string(&self, expr: &str) -> String {
+        self.js.with(|ctx| ctx.eval::<rquickjs::Coerced<String>, _>(expr).map(|s| s.0).unwrap_or_else(|e| format!("error: {e}")))
     }
 
     /// Answers a `navigator.clipboard.readText()` call.
