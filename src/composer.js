@@ -516,6 +516,7 @@
     __select(sel) {
       this.__sel = sel;
       this.__draw();
+      this.__checkTrigger();
       const key = JSON.stringify(this.formats);
       if (key !== this.__formatsKey) {
         this.__formatsKey = key;
@@ -593,6 +594,39 @@
       this.__lastKind = "undo";
       this.__apply(next.doc, next.sel);
     }
+
+    // An autocomplete trigger: the caret is in a word that starts with one of `triggers` at a
+    // block start or after whitespace. The page hears `trigger` when it starts, changes or
+    // ends, and answers with complete().
+    __trigger() {
+      const sel = this.__sel;
+      if (!collapsed(sel)) return null;
+      const chars = this.getAttribute("triggers") ?? "@#:";
+      const before = blockText(this.__doc[sel.focus.b]).slice(0, sel.focus.o);
+      const m = /(^|\s)(\S)([^\s\uFFFC]*)$/u.exec(before);
+      if (!m || !chars.includes(m[2]) || m[3].includes(m[2])) return null;
+      return { char: m[2], query: m[3], start: { b: sel.focus.b, o: sel.focus.o - m[3].length - m[2].length } };
+    }
+
+    __checkTrigger() {
+      const t = this.__trigger();
+      const key = t ? t.char + t.query : "";
+      if (key === (this.__triggerKey ?? "")) return;
+      this.__triggerKey = key;
+      const rect = t ? this.__caretRect() ?? null : null;
+      this.dispatchEvent(new CustomEvent("trigger", { detail: t ? { char: t.char, query: t.query, rect } : { char: null, query: "", rect: null } }));
+    }
+
+    // Replaces the trigger word (or inserts at the caret) with a chip and a space, or text.
+    complete(chipOrText) {
+      const t = this.__trigger();
+      const sel = t ? { anchor: t.start, focus: this.__sel.focus } : this.__sel;
+      if (typeof chipOrText === "string") return this.__change(insertText(this.__doc, sel, chipOrText));
+      const chipped = insertChip(this.__doc, sel, chipOrText);
+      this.__change(insertText(chipped.doc, chipped.sel, " ", {}));
+    }
+
+    insertChip(chip) { this.__change(insertChip(this.__doc, this.__sel, chip)); }
 
     // Commands for the app's toolbar.
     toggle(style) {

@@ -632,3 +632,56 @@ fn commands_for_the_app_toolbar() {
     page.eval("clear", "c.clear();");
     assert_eq!(hc(&page, "[c.isEmpty, c.value]"), json!([true, [p(json!([]))]]));
 }
+
+fn listen_triggers(page: &mut Page) {
+    page.eval("listen", "window.triggers = []; c.addEventListener('trigger', (e) => triggers.push(e.detail.char === null ? 'end' : e.detail.char + e.detail.query + (e.detail.rect.height > 0 ? '' : ' no rect')));");
+}
+
+#[test]
+fn triggers_report_the_query_and_end_on_a_space() {
+    let mut page = focused("''", 0, 0);
+    listen_triggers(&mut page);
+    type_text(&mut page, "hi @an");
+    assert_eq!(hc(&page, "triggers"), json!(["@", "@a", "@an"]));
+    type_text(&mut page, " ");
+    assert_eq!(hc(&page, "triggers.at(-1)"), json!("end"));
+    type_text(&mut page, "a@b #ch :sm");
+    assert_eq!(hc(&page, "triggers.slice(4)"), json!(["#", "#c", "#ch", "end", ":", ":s", ":sm"]), "mid-word @ starts nothing");
+    let mut only = composer_page(r#"triggers="@""#);
+    only.eval("focus", "c.focus();");
+    listen_triggers(&mut only);
+    type_text(&mut only, "#x @y");
+    assert_eq!(hc(&only, "triggers"), json!(["@", "@y"]));
+}
+
+#[test]
+fn complete_replaces_the_trigger_word_with_a_chip_or_text() {
+    let mut page = focused("''", 0, 0);
+    type_text(&mut page, "hi @an");
+    page.eval("complete", "c.complete({kind:'user',id:'U1',label:'@ana'});");
+    assert_eq!(hc(&page, "c.value[0].content"), json!([{ "text": "hi " }, { "chip": { "kind": "user", "id": "U1", "label": "@ana" } }, { "text": " " }]));
+    assert_eq!(sel(&page), json!([[0, 5], [0, 5]]));
+    type_text(&mut page, ":smi");
+    page.eval("complete", "c.complete('😀');");
+    assert_eq!(hc(&page, "c.text"), json!("hi @ana 😀"));
+    page.eval("chip", "c.insertChip({kind:'channel',id:'C1',label:'#general'});");
+    assert_eq!(hc(&page, "c.value[0].content.at(-1)"), json!({ "chip": { "kind": "channel", "id": "C1", "label": "#general" } }));
+}
+
+#[test]
+fn the_app_can_take_enter_while_its_list_is_open() {
+    let mut page = focused("''", 0, 0);
+    page.eval("listen", "window.sent = 0; c.addEventListener('submit', () => sent++); c.addEventListener('keydown', (e) => { if (e.key === 'Enter' && c.text.includes('@')) { e.preventDefault(); c.complete({kind:'user',id:'U1',label:'@ana'}); } });");
+    type_text(&mut page, "@an");
+    named(&mut page, K::Enter, M::empty());
+    assert_eq!(hc(&page, "[sent, c.value[0].content.length]"), json!([0, 2]), "the app's Enter picked the chip; nothing was sent");
+}
+
+#[test]
+fn arrows_and_backspace_treat_a_chip_as_one_character() {
+    let mut page = focused("[{type:'paragraph',content:[{text:'a'},{chip:{kind:'user',id:'U1',label:'@ana'}},{text:'b'}]}]", 0, 1);
+    named(&mut page, K::ArrowRight, M::empty());
+    assert_eq!(sel(&page), json!([[0, 2], [0, 2]]));
+    named(&mut page, K::Backspace, M::empty());
+    assert_eq!(hc(&page, "c.value"), json!([p(json!([{ "text": "ab" }]))]));
+}
