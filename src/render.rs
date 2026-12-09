@@ -777,6 +777,43 @@ impl Painter<'_> {
         }
     }
 
+    /// Backgrounds and borders of the inline elements (`<span>`, `<code>`, `<a>`) inside an
+    /// inline root at `x, y`, one box per line they cover, drawn under the text.
+    /// ponytail: each line's box gets every rounded corner and border side (CSS would slice
+    /// them where the element wraps).
+    fn inline_backgrounds(&mut self, root: &Node, x: f32, y: f32, out: &mut Vec<AnyElement>) {
+        for &child in root.children.iter() {
+            let Some(node) = self.doc.get_node(child) else { continue };
+            let Some(fragments) = node.inline_fragment_boxes() else { continue };
+            if let Some(st) = node.primary_styles() {
+                let current = st.clone_color();
+                let bg = hsla(st.get_background().background_color.resolve_to_absolute(&current));
+                let b = st.get_border();
+                // Stylo keeps the width of a border whose style is none
+                let width = if b.border_top_style.none_or_hidden() { 0.0 } else { b.border_top_width.0.to_f32_px() };
+                let border = hsla(b.border_top_color.resolve_to_absolute(&current));
+                let radius = b.border_top_left_radius.0.width.0.resolve(CSSPixelLength::new(0.0)).px();
+                if bg.a > 0.0 || (width > 0.0 && border.a > 0.0) {
+                    for r in fragments {
+                        let mut d = div()
+                            .absolute()
+                            .left(px(x + r.left))
+                            .top(px(y + r.top))
+                            .w(px(r.right - r.left))
+                            .h(px(r.bottom - r.top))
+                            .rounded(px(radius))
+                            .bg(bg);
+                        if width > 0.0 {
+                            d = d.border(px(width)).border_color(border);
+                        }
+                        out.push(d.into_any_element());
+                    }
+                }
+            }
+            self.inline_backgrounds(node, x, y, out);
+        }
+    }
+
     fn paint_content(&mut self, node: &Node, styles: Option<&ComputedValues>, x: f32, y: f32, out: &mut Vec<AnyElement>) {
         let doc = self.doc;
         let k = self.k();
@@ -1020,6 +1057,9 @@ impl Painter<'_> {
                 .or_else(|| e.text_input_data().and_then(|t| Some((t.editor.try_layout()?, t.editor.raw_text()))))
         });
         let Some((layout, text)) = text else { return };
+        if element.is_some_and(|e| e.inline_layout_data.is_some()) {
+            self.inline_backgrounds(node, x, y, out);
+        }
         let masked = tag == "input" && input_type == "password";
         for line in layout.lines() {
             let mut clusters: Option<(std::ops::Range<usize>, Vec<parley::Cluster<'_, _>>, usize)> = None;
