@@ -13,6 +13,7 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 jobs:
   check:
@@ -36,7 +37,8 @@ jobs:
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           assets=$(gh release view "$tag" --json assets -q '.assets | length' 2>/dev/null || echo 0)
           tagged_here=$( [ "${GITHUB_REF_TYPE}" != tag ] && git tag --points-at HEAD | grep -qx "$tag" && echo yes || true)
-          if [ -z "$tagged_here" ] && git rev-parse -q --verify "refs/tags/$tag" >/dev/null && [ "$assets" = 0 ]; then
+          tag_running=$( [ "${GITHUB_REF_TYPE}" != tag ] && gh run list --repo "$GITHUB_REPOSITORY" --workflow release.yml --branch "$tag" --json status -q '.[] | select(.status != "completed") | .status' | grep -q . && echo yes || true)
+          if [ -z "$tagged_here" ] && [ -z "$tag_running" ] && git rev-parse -q --verify "refs/tags/$tag" >/dev/null && [ "$assets" = 0 ]; then
             echo "build=true" >> "$GITHUB_OUTPUT"
           else
             echo "build=false" >> "$GITHUB_OUTPUT"
