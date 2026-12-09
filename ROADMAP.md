@@ -228,8 +228,8 @@ real `DocumentFragment` nodes, `template.content`, `importNode`, `CSS.escape`, p
 `data:` URLs, and reports for unhandled promise rejections.
 
 Not done: CSS 3D transforms (the templates' tilted hero logos stay flat), Vite's dev server
-with hot module replacement, and npm publishing from CI until the repository has an
-`NPM_TOKEN` secret (`npm/publish.sh` does it by hand).
+and hot module replacement. npm packages are staged from CI and go live when approved on
+npmjs.com with two-factor authentication.
 
 The plan:
 

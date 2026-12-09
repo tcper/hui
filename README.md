@@ -266,9 +266,18 @@ The Chrome reference images in `tests/visual/chrome` are made with `tests/visual
 
 GPUI is built with its `runtime_shaders` feature, so you do not need Xcode's Metal Toolchain.
 
+### Releasing
+
+1. Set the version in `Cargo.toml`, rename the changelog's "Unreleased" heading to it, and commit.
+2. `cargo publish`, then push the tag: `git tag v0.7.0 && git push origin main v0.7.0`.
+3. The Release workflow builds the macOS binaries, attaches them to the GitHub release, and stages the npm packages (`hui-rs`, `hui-rs-darwin-arm64`, `hui-rs-darwin-x64`).
+4. On npmjs.com, open **Staged Packages** and approve the three versions with your two-factor code. Approve the platform packages before `hui-rs`.
+
+The npm job signs in with npm trusted publishing, so it needs no token. Each of the three packages lists `tcper/hui` and `release.yml` as its trusted publisher (package Settings → Trusted publishing). To stage a version again, run the Release workflow by hand (Actions → Release → Run workflow).
+
 ## Status
 
-The latest release is **v0.5.0**, on [crates.io](https://crates.io/crates/hui-rs) and as a [GitHub release](https://github.com/tcper/hui/releases/tag/v0.5.0) with prebuilt macOS binaries.
+The latest release is **v0.6.0**, on [crates.io](https://crates.io/crates/hui-rs), on [npm](https://www.npmjs.com/package/hui-rs), and as a [GitHub release](https://github.com/tcper/hui/releases/tag/v0.6.0) with prebuilt macOS binaries.
 
 hui is an early experiment. Until 1.0, minor versions may break the API.
 Issues and pull requests are welcome.

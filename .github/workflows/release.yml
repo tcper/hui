@@ -105,28 +105,26 @@ jobs:
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "$TAG" --notes-file notes.md --verify-tag
           gh release upload "$TAG" hui-rs-*.tar.gz hui-rs-*.tar.gz.sha256 --clobber
 
-  # Publishes the npm packages with the same binaries through npm trusted publishing:
-  # npm checks this workflow's GitHub identity, so no token or 2FA bypass is needed. Each of
-  # hui-rs, hui-rs-darwin-arm64 and hui-rs-darwin-x64 must list tcper/hui and release.yml as
-  # its trusted publisher on npmjs.com, or this job fails.
+  # Stages the npm packages with the release's binaries. Approve them on npmjs.com (Staged
+  # Packages tab) with your two-factor code to make them live. It signs in with npm trusted
+  # publishing (tcper/hui, release.yml) or, until that is set up, the NPM_TOKEN secret.
+  # Run the workflow by hand (Actions > Release > Run workflow) to stage the version in
+  # Cargo.toml again, e.g. after a failed or rejected stage.
   npm:
-    needs: [check, build, publish]
+    needs: [check, publish]
+    if: ${{ !cancelled() && (needs.publish.result == 'success' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
       id-token: write
+    env:
+      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.check.outputs.tag }}
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-          registry-url: https://registry.npmjs.org
-      - uses: actions/download-artifact@v4
-        with:
-          merge-multiple: true
-          path: archives
+      - run: npm install -g npm@11
       - env:
           TAG: ${{ needs.check.outputs.tag }}
-        run: npm/publish.sh "${TAG#v}" archives
+        run: npm/publish.sh "${TAG#v}"

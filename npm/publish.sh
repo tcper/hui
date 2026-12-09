@@ -1,8 +1,10 @@
 #!/bin/sh
-# Publishes the npm packages for a release: the platform packages with the binaries from
-# that GitHub release, then hui-rs itself. By hand it uses your `npm login` and npm asks for
-# your two-factor code. In GitHub Actions it uses npm trusted publishing (no token). If
-# NPM_TOKEN is set, that token is used instead; it is never written to disk.
+# Stages the npm packages for a release: the platform packages with the binaries from that
+# GitHub release, then hui-rs itself. Staged versions go live when you approve them on
+# npmjs.com (Staged Packages tab) with your two-factor code, so nothing here bypasses 2FA.
+# In GitHub Actions it signs in with npm trusted publishing, or with NPM_TOKEN when that is
+# set (a granular token is enough, e.g. "Read and write (stage only)"). The token is read
+# from the environment and never written to disk. Needs npm 11.15 or later.
 # NPM_DRY_RUN=1 checks everything without uploading.
 #
 #   npm/publish.sh 0.6.0 [directory with the release .tar.gz files]
@@ -44,9 +46,9 @@ for pair in arm64:aarch64 x64:x86_64; do
   mkdir -p "$work/darwin-$cpu/bin"
   cp "$work/$name/hui" "$work/darwin-$cpu/bin/hui"
   set_version "$work/darwin-$cpu"
-  (cd "$work/darwin-$cpu" && npm publish --access public $dry)
+  (cd "$work/darwin-$cpu" && npm stage publish --access public $dry)
 done
 
 cp -R "$here/hui-rs" "$work/hui-rs"
 set_version "$work/hui-rs"
-(cd "$work/hui-rs" && npm publish --access public $dry)
+(cd "$work/hui-rs" && npm stage publish --access public $dry)
