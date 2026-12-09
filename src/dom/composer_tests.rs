@@ -520,3 +520,115 @@ fn a_focused_composer_counts_as_a_text_field_for_the_window() {
     page.eval("blur", "c.blur();");
     assert!(!page.focused_is_composer());
 }
+
+fn cmd(page: &mut Page, key: &str, mods: M) {
+    press(page, keyboard_types::Key::Character(key.into()), M::META | mods);
+}
+
+fn select(page: &mut Page, a: (u32, u32), f: (u32, u32)) {
+    page.eval("select", &format!("c.__select({{anchor:{{b:{},o:{}}},focus:{{b:{},o:{}}}}});", a.0, a.1, f.0, f.1));
+}
+
+#[test]
+fn shortcuts_toggle_inline_styles_on_a_selection_and_for_the_next_typing() {
+    for (key, mods, style) in [("b", M::empty(), "bold"), ("i", M::empty(), "italic"), ("x", M::SHIFT, "strike"), ("c", M::SHIFT, "code")] {
+        let mut page = focused("'abc'", 0, 0);
+        select(&mut page, (0, 1), (0, 2));
+        cmd(&mut page, key, mods);
+        assert_eq!(hc(&page, "c.value[0].content"), json!([{ "text": "a" }, { "text": "b", style: true }, { "text": "c" }]), "{style}");
+        let mut caret = focused("'ab'", 0, 2);
+        cmd(&mut caret, key, mods);
+        assert_eq!(hc(&caret, &format!("c.formats.{style}")), json!(true), "{style} pending");
+        type_text(&mut caret, "c");
+        assert_eq!(hc(&caret, "c.value[0].content"), json!([{ "text": "ab" }, { "text": "c", style: true }]), "{style} typed");
+    }
+}
+
+#[test]
+fn shortcuts_set_the_block_type() {
+    for (key, mods, block) in [("7", M::SHIFT, "number"), ("8", M::SHIFT, "bullet"), ("9", M::SHIFT, "quote"), ("c", M::SHIFT | M::ALT, "code")] {
+        let mut page = focused("'x'", 0, 1);
+        cmd(&mut page, key, mods);
+        assert_eq!(hc(&page, "[c.value[0].type, c.formats.block]"), json!([block, block]), "{key}");
+    }
+    let mut amp = focused("'x'", 0, 1);
+    cmd(&mut amp, "&", M::SHIFT);
+    assert_eq!(hc(&amp, "c.value[0].type"), json!("number"), "Cmd+Shift+7 arriving as &");
+}
+
+#[test]
+fn markdown_shortcuts_convert_as_you_type_and_undo_restores_the_literal() {
+    for (typed, want) in [
+        ("*bold*", json!([{ "text": "bold", "bold": true }])),
+        ("_it_", json!([{ "text": "it", "italic": true }])),
+        ("~s~", json!([{ "text": "s", "strike": true }])),
+        ("`c`", json!([{ "text": "c", "code": true }])),
+        ("a *b* c", json!([{ "text": "a " }, { "text": "b", "bold": true }, { "text": " c" }])),
+    ] {
+        let mut page = focused("''", 0, 0);
+        type_text(&mut page, typed);
+        assert_eq!(hc(&page, "c.value[0].content"), want, "{typed}");
+    }
+    let mut page = focused("''", 0, 0);
+    type_text(&mut page, "2*3*4");
+    assert_eq!(hc(&page, "c.value[0].content"), json!([{ "text": "2*3*4" }]), "no conversion inside a word");
+    for (typed, block) in [("- x", "bullet"), ("* x", "bullet"), ("1. x", "number"), ("> x", "quote"), ("```x", "code")] {
+        let mut page = focused("''", 0, 0);
+        type_text(&mut page, typed);
+        assert_eq!(hc(&page, "[c.value[0].type, c.text]"), json!([block, "x"]), "{typed}");
+    }
+    let mut off = composer_page(r#"markdown="off""#);
+    off.eval("focus", "c.focus();");
+    type_text(&mut off, "*b* - ");
+    assert_eq!(hc(&off, "c.value"), json!([p(json!([{ "text": "*b* - " }]))]));
+    let mut undo = focused("''", 0, 0);
+    type_text(&mut undo, "*bold*");
+    cmd(&mut undo, "z", M::empty());
+    assert_eq!(hc(&undo, "c.value[0].content"), json!([{ "text": "*bold*" }]), "Cmd+Z undoes just the conversion");
+}
+
+#[test]
+fn undo_merges_typing_until_a_jump_and_redo_reapplies() {
+    let mut page = focused("''", 0, 0);
+    type_text(&mut page, "abc");
+    cmd(&mut page, "z", M::empty());
+    assert_eq!(hc(&page, "c.text"), json!(""), "typing is one step");
+    cmd(&mut page, "z", M::SHIFT);
+    assert_eq!(hc(&page, "c.text"), json!("abc"), "redo");
+    let mut jump = focused("''", 0, 0);
+    type_text(&mut jump, "ab");
+    named(&mut jump, K::ArrowLeft, M::empty());
+    named(&mut jump, K::ArrowRight, M::empty());
+    type_text(&mut jump, "c");
+    cmd(&mut jump, "z", M::empty());
+    assert_eq!(hc(&jump, "c.text"), json!("ab"), "a caret move starts a new step");
+    jump.eval("undo", "c.undo();");
+    assert_eq!(hc(&jump, "c.text"), json!(""));
+    jump.eval("redo", "c.redo(); c.redo();");
+    assert_eq!(hc(&jump, "c.text"), json!("abc"));
+}
+
+#[test]
+fn formats_and_formatchange_follow_the_caret() {
+    let mut page = focused("[{type:'paragraph',content:[{text:'a'},{text:'b',bold:true}]},{type:'bullet',indent:0,content:[{text:'c'}]}]", 0, 1);
+    page.eval("listen", "window.changes = []; c.addEventListener('formatchange', () => changes.push(c.formats.bold + ' ' + c.formats.block));");
+    named(&mut page, K::ArrowRight, M::empty());
+    named(&mut page, K::ArrowRight, M::empty());
+    assert_eq!(hc(&page, "changes"), json!(["true paragraph", "false bullet"]));
+}
+
+#[test]
+fn commands_for_the_app_toolbar() {
+    let mut page = focused("'abc'", 0, 0);
+    select(&mut page, (0, 1), (0, 2));
+    page.eval("link", "c.link('https://x.dev');");
+    assert_eq!(hc(&page, "c.value[0].content[1]"), json!({ "text": "b", "link": "https://x.dev" }));
+    page.eval("unlink", "c.link(null);");
+    assert_eq!(hc(&page, "c.value[0].content"), json!([{ "text": "abc" }]));
+    page.eval("cmds", "c.toggle('italic'); c.setBlock('bullet'); c.indent(); c.indent(); c.outdent();");
+    assert_eq!(hc(&page, "c.value"), json!([{ "type": "bullet", "indent": 1, "content": [{ "text": "a" }, { "text": "b", "italic": true }, { "text": "c" }] }]));
+    page.eval("insert", "c.__select({anchor:{b:0,o:3},focus:{b:0,o:3}}); c.insertText('!');");
+    assert_eq!(hc(&page, "c.text"), json!("abc!"));
+    page.eval("clear", "c.clear();");
+    assert_eq!(hc(&page, "[c.isEmpty, c.value]"), json!([true, [p(json!([]))]]));
+}

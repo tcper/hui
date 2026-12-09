@@ -430,7 +430,7 @@
     set disabled(v) { if (v) this.setAttribute("disabled", ""); else this.removeAttribute("disabled"); }
     get tabIndex() { return +(this.getAttribute("tabindex") ?? 0); }
     get formats() {
-      const f = stylesAt(this.__doc, this.__sel.focus);
+      const f = this.__pending ?? stylesAt(this.__doc, this.__sel.focus);
       const block = this.__doc[this.__sel.focus.b].type;
       return { bold: !!f.bold, italic: !!f.italic, strike: !!f.strike, code: !!f.code, link: f.link ?? null, block };
     }
@@ -554,15 +554,103 @@
       }
     }
 
-    // Applies an edit's result: re-render, place the caret, tell the page.
-    __change({ doc, sel }) {
+    // Applies an edit's result: remember the old state for undo, re-render, place the
+    // caret, tell the page. Typing merges into one undo step until a pause of a second, a
+    // caret move or another kind of change.
+    __change({ doc, sel }, kind = "edit") {
+      const now = performance.now();
+      const merge = kind === "typing" && this.__lastKind === "typing" && now - this.__lastAt < 1000 && !this.__moved_;
+      if (!merge) (this.__undo ??= []).push({ doc: this.__doc, sel: this.__sel });
+      this.__redo = [];
+      [this.__lastKind, this.__lastAt, this.__moved_] = [kind, now, false];
+      this.__apply(doc, sel);
+    }
+
+    __apply(doc, sel) {
       this.__doc = doc;
+      this.__pending = null;
       this.__render();
       this.__goalX = null;
       this.__select(sel);
+      this.__moved_ = false;
       this.__blink();
       this.__inputs = (this.__inputs ?? 0) + 1;
       this.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+
+    undo() {
+      const last = this.__undo?.pop();
+      if (!last) return;
+      (this.__redo ??= []).push({ doc: this.__doc, sel: this.__sel });
+      this.__lastKind = "undo";
+      this.__apply(last.doc, last.sel);
+    }
+
+    redo() {
+      const next = this.__redo?.pop();
+      if (!next) return;
+      this.__undo.push({ doc: this.__doc, sel: this.__sel });
+      this.__lastKind = "undo";
+      this.__apply(next.doc, next.sel);
+    }
+
+    // Commands for the app's toolbar.
+    toggle(style) {
+      if (!INLINE.includes(style)) return;
+      if (collapsed(this.__sel)) {
+        const now = { ...this.formats };
+        delete now.block;
+        delete now.link;
+        now[style] = !now[style];
+        this.__pending = styles(now);
+        this.__select(this.__sel);
+        return;
+      }
+      this.__change(toggleStyle(this.__doc, this.__sel, style));
+    }
+    setBlock(type) { this.__change(setBlock(this.__doc, this.__sel, type)); }
+    indent() { this.__change(indent(this.__doc, this.__sel, 1)); }
+    outdent() { this.__change(indent(this.__doc, this.__sel, -1)); }
+    link(url) { if (!collapsed(this.__sel)) this.__change(setLink(this.__doc, this.__sel, url)); }
+    insertText(text) { this.__change(insertText(this.__doc, this.__sel, String(text), this.__pending ?? undefined)); }
+    clear() {
+      this.__undo = [];
+      this.__redo = [];
+      this.value = [];
+    }
+
+    // Markdown typed as you go: a closing *, _, ~ or ` styles the span it closes; "- ",
+    // "* ", "1. " and "> " at a block start, and ``` , change the block. The literal text
+    // stays one undo step back.
+    __markdown(typed) {
+      if (this.getAttribute("markdown") === "off") return;
+      const doc = this.__doc, p = this.__sel.focus, block = doc[p.b];
+      if (block.type === "code") return;
+      const text = blockText(block).slice(0, p.o);
+      const marks = { "*": "bold", _: "italic", "~": "strike", "`": "code" };
+      const prefix = { "- ": "bullet", "* ": "bullet", "1. ": "number", "> ": "quote", "```": "code" };
+      let result = null;
+      if (prefix[text] && block.type === "paragraph" && text.endsWith(typed)) {
+        const removed = deleteRange(doc, { anchor: { b: p.b, o: 0 }, focus: p });
+        result = setBlock(removed.doc, at({ b: p.b, o: 0 }), prefix[text]);
+      } else if (marks[typed] && stylesAt(doc, { b: p.b, o: p.o - 1 }).code !== true) {
+        const close = p.o - 1;
+        const open = text.lastIndexOf(typed, close - 1);
+        const inner = text.slice(open + 1, close);
+        const before = open > 0 ? text[open - 1] : " ";
+        if (open >= 0 && inner && !/^\s|\s$/.test(inner) && !/[\p{L}\p{N}]/u.test(before) && !inner.includes(CHIP)) {
+          let d = deleteRange(doc, { anchor: { b: p.b, o: close }, focus: p }).doc;
+          d = deleteRange(d, { anchor: { b: p.b, o: open }, focus: { b: p.b, o: open + 1 } }).doc;
+          const span = { anchor: { b: p.b, o: open }, focus: { b: p.b, o: close - 1 } };
+          const styled = runsIn(d, span).every((r) => r[marks[typed]]) ? d : toggleStyle(d, span, marks[typed]).doc;
+          result = { doc: styled, sel: at({ b: p.b, o: close - 1 }) };
+          this.__change(result);
+          const { [marks[typed]]: _, ...plainNext } = typingStyles(styled, { b: p.b, o: close - 1 });
+          this.__pending = styles(plainNext);
+          return;
+        }
+      }
+      if (result) this.__change(result);
     }
 
     __submit() {
@@ -614,8 +702,10 @@
       const handled = () => e.preventDefault();
       const select = (to, extend) => {
         const goal = this.__goalX;
+        this.__pending = null;
         this.__select(extend ? { anchor: sel.anchor, focus: to } : at(to));
         this.__goalX = goal;
+        this.__moved_ = true;
         this.__blink();
         handled();
       };
@@ -669,6 +759,15 @@
           handled();
           return this.__change(indent(doc, sel, e.shiftKey ? -1 : 1));
       }
+      // Shortcuts. Shifted digits may arrive as their symbols.
+      const key = ({ "&": "7", "*": "8", "(": "9" })[e.key] ?? e.key.toLowerCase();
+      if (meta) {
+        const inline = !e.altKey && ({ b: !e.shiftKey && "bold", i: !e.shiftKey && "italic", x: e.shiftKey && "strike", c: e.shiftKey && "code" })[key];
+        const blockType = e.shiftKey && (e.altKey ? key === "c" && "code" : ({ 7: "number", 8: "bullet", 9: "quote" })[key]);
+        if (inline) return handled(), this.toggle(inline);
+        if (blockType) return handled(), this.setBlock(blockType);
+        if (key === "z") return handled(), e.shiftKey ? this.redo() : this.undo();
+      }
       if (meta && e.key === "a") {
         handled();
         const last = doc.length - 1;
@@ -677,7 +776,8 @@
       }
       if (!meta && e.__typed && e.key) {
         handled();
-        return this.__change(insertText(doc, sel, e.key, this.__pending));
+        this.__change(insertText(doc, sel, e.key, this.__pending ?? undefined), "typing");
+        return this.__markdown(e.key);
       }
     }
     __blink() {
@@ -732,6 +832,8 @@
           this.__select({ anchor: start, focus: { b: start.b, o: start.o + 1 } });
         } else if (e.shiftKey) this.__select({ anchor: this.__sel.anchor, focus: pos });
         else this.__select(at(pos));
+        this.__pending = null;
+        this.__moved_ = true;
         this.__blink();
         if (clicks === 1 && !chip) {
           dragging = true;
