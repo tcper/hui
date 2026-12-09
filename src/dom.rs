@@ -378,6 +378,17 @@ fn event_detail<'js>(ctx: &Ctx<'js>, data: &DomEventData) -> rquickjs::Result<Ob
             o.set("metaKey", k.modifiers.meta())?;
         }
         DomEventData::Input(i) => o.set("value", i.value.clone())?,
+        DomEventData::Ime(ime) => {
+            let (kind, data) = match ime {
+                blitz_traits::events::BlitzImeEvent::Enabled => ("enabled", ""),
+                blitz_traits::events::BlitzImeEvent::Preedit(text, _) => ("preedit", text.as_str()),
+                blitz_traits::events::BlitzImeEvent::Commit(text) => ("commit", text.as_str()),
+                blitz_traits::events::BlitzImeEvent::Disabled => ("disabled", ""),
+                _ => ("other", ""),
+            };
+            o.set("imeKind", kind)?;
+            o.set("imeData", data)?;
+        }
         DomEventData::DragEnter(d) | DomEventData::DragOver(d) | DomEventData::DragLeave(d) | DomEventData::Drop(d) => {
             o.set("clientX", d.coords.client_x)?;
             o.set("clientY", d.coords.client_y)?;
@@ -1716,6 +1727,33 @@ mod tests {
         assert_eq!(js(&page, "log.join(' | ')"), "permission granted granted | error before permission | shown | clicked hi again");
         page.eval("clear", "navigator.setAppBadge(0)");
         assert_eq!(crate::notify::BADGE.with(|b| b.borrow().clone()), None);
+        assert!(page.errors.is_empty(), "{:?}", page.errors);
+    }
+
+    #[test]
+    fn input_method_text_sends_composition_events_and_marks_the_confirming_key() {
+        use blitz_traits::events::BlitzImeEvent;
+        let html = r#"<input id="a"><script>
+            window.log = [];
+            const a = document.getElementById("a");
+            for (const t of ["compositionstart", "compositionupdate", "compositionend"]) a.addEventListener(t, (e) => log.push(`${t}(${e.data})`));
+            a.addEventListener("input", (e) => log.push(`input ${a.value} ${e.isComposing}`));
+            a.addEventListener("keydown", (e) => log.push(`keydown ${e.key} ${e.isComposing}`));
+        </script>"#;
+        let mut page = Page::load(html, Files::Embedded(vec![]), "hui-test-ime").unwrap();
+        page.resolve();
+        page.eval("focus", "a.focus()");
+        page.handle(UiEvent::Ime(BlitzImeEvent::Preedit("n".into(), None)));
+        page.handle(UiEvent::Ime(BlitzImeEvent::Preedit("ni".into(), None)));
+        page.handle(UiEvent::Ime(BlitzImeEvent::Commit("你".into())));
+        key(&mut page, keyboard_types::Key::Named(keyboard_types::NamedKey::Enter), None);
+        page.settle(5);
+        key(&mut page, keyboard_types::Key::Named(keyboard_types::NamedKey::Enter), None);
+        assert_eq!(
+            js(&page, "log.join(' | ')"),
+            "compositionstart() | compositionupdate(n) | compositionupdate(ni) | input 你 true | compositionend(你) \
+             | keydown Enter true | keydown Enter false"
+        );
         assert!(page.errors.is_empty(), "{:?}", page.errors);
     }
 

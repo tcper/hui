@@ -565,10 +565,39 @@
     fireOn(select, "change");
   };
 
+  // Blitz sends input-method text as one "composition" event; pages expect the browser's
+  // compositionstart / compositionupdate / compositionend, and isComposing on the keys and
+  // input events in between.
+  let composing = false;
+  let justComposed = false;
+  const compose = (target, type, data) => {
+    const e = new Event(type, { bubbles: true, cancelable: type === "compositionstart" });
+    e.data = data;
+    target.dispatchEvent(e);
+  };
+  const composition = (target, { imeKind, imeData }) => {
+    if (imeKind === "preedit" && imeData) {
+      if (!composing) { composing = true; compose(target, "compositionstart", ""); }
+      compose(target, "compositionupdate", imeData);
+    } else if ((imeKind === "preedit" || imeKind === "commit") && composing) {
+      // After the input event that inserts the text, as browsers order them.
+      queueMicrotask(() => {
+        composing = false;
+        compose(target, "compositionend", imeData);
+        // The key that confirmed the word (often Enter) may arrive just after; it still
+        // belongs to the composition.
+        justComposed = true;
+        setTimeout(() => (justComposed = false), 0);
+      });
+    }
+  };
+
   globalThis.__dispatch = (chain, type, bubbles, cancelable, detail) => {
     const event = new Event(type, { bubbles, cancelable });
-    const { dragTypes, dragFiles, dragSizes, dragMtimes, ...rest } = detail;
+    const { dragTypes, dragFiles, dragSizes, dragMtimes, imeKind, imeData, ...rest } = detail;
     Object.assign(event, rest);
+    if (type === "composition") return composition(wrap(chain[0]), detail), 0;
+    if (/^(input|keydown|keyup|beforeinput)$/.test(type)) event.isComposing = composing || (type !== "input" && justComposed);
     if (dragTypes) {
       event.dataTransfer = new DataTransfer();
       event.dataTransfer.__types = dragTypes;

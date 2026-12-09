@@ -296,6 +296,7 @@ Issues and pull requests are welcome.
 - `navigator.clipboard.readText()` and `writeText()`.
 - Files dragged onto the window from Finder send `dragenter`, `dragover`, `dragleave` and `drop` events. A drop's `dataTransfer.files` can be read like files from a file input.
 - `Notification` (with `requestPermission`, `tag`, and `click`, `show` and `close` events) posts macOS notifications, and `navigator.setAppBadge(n)` puts a count on the dock icon. In a bundled app (`hui bundle`), clicking a notification brings the window forward and fires `click`. `hui run` and `hui dev` show notifications through `osascript`, which cannot report clicks, because macOS only lets bundled apps use its notification center.
+- Input methods (Chinese, Japanese, Korean) send `compositionstart`, `compositionupdate` and `compositionend`, and `keydown` and `input` events during a composition have `isComposing` set. A chat box can then tell the Enter that confirms a word from the Enter that sends.
 - Long pages are fast: only what is inside the window (or a scroll container's visible area) is drawn, and layout reruns only when an event handler or observer changed the DOM. With 10,000 chat messages, drawing a frame went from 112 ms to 1 ms, and a scroll frame takes about 6 ms.
 
 ### 0.6.0
