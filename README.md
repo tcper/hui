@@ -245,14 +245,14 @@ GPUI is built with its `runtime_shaders` feature, so you do not need Xcode's Met
 
 ## Status
 
-The latest release is **v0.4.0**, on [crates.io](https://crates.io/crates/hui-rs) and as a [GitHub tag](https://github.com/tcper/hui/releases/tag/v0.4.0).
+The latest release is **v0.5.0**, on [crates.io](https://crates.io/crates/hui-rs) and as a [GitHub release](https://github.com/tcper/hui/releases/tag/v0.5.0) with prebuilt macOS binaries.
 
 hui is an early experiment. Until 1.0, minor versions may break the API.
 Issues and pull requests are welcome.
 
 ## Changelog
 
-### Unreleased
+### 0.5.0
 
 - Call Rust from JavaScript: `App::command` and `hui.invoke`, and events back with `App::emitter` and `hui.on`. `App::dir` and `App::dev` build folder apps the same way. See `examples/native`.
 - `innerHTML` and `insertAdjacentHTML` now work. They did nothing before, because Blitz had no HTML parser for fragments. `outerHTML` writes valid HTML.
