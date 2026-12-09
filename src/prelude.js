@@ -1,6 +1,8 @@
 (() => {
   const D = __dom;
   const wrappers = new Map();
+  // Elements with behavior of their own (`<hui-composer>`): tag -> setup, run when first wrapped.
+  const upgrades = (globalThis.__upgrades = new Map());
   const listeners = new Map();
 
   const wrap = (id) => {
@@ -14,6 +16,8 @@
         if (tag === "hui-fragment") Object.setPrototypeOf(w, DocumentFragment.prototype);
         else if (tag === "select") Object.setPrototypeOf(w, selectProto);
         else if (tag === "option") Object.setPrototypeOf(w, optionProto);
+        wrappers.set(id, w);
+        upgrades.get(tag)?.(w);
       }
       wrappers.set(id, w);
     }

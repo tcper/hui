@@ -337,6 +337,131 @@
     return lines.join("\n");
   }
 
+  // The element.
+  const make = (tag, className) => {
+    const el = document.createElement(tag);
+    if (className) el.className = className;
+    return el;
+  };
+
+  function inlineNode(item) {
+    if (isChip(item)) {
+      const chip = make("span", `hc-chip hc-chip-${item.chip.kind}`);
+      chip.setAttribute("data-id", item.chip.id);
+      chip.setAttribute("contenteditable", "false");
+      chip.append(item.chip.label);
+      return chip;
+    }
+    let node = document.createTextNode(item.text);
+    const wrapIn = (tag) => {
+      const el = make(tag);
+      el.append(node);
+      node = el;
+    };
+    if (item.code) wrapIn("code");
+    else {
+      if (item.strike) wrapIn("s");
+      if (item.italic) wrapIn("i");
+      if (item.bold) wrapIn("b");
+    }
+    if (item.link) {
+      wrapIn("a");
+      node.setAttribute("href", item.link);
+    }
+    return node;
+  }
+
+  function blockElement(block) {
+    const tag = block.type === "code" ? "pre" : isList(block.type) ? "li" : "div";
+    const kind = block.type === "paragraph" ? " hc-paragraph" : block.type === "code" ? " hc-code" : isList(block.type) ? ` hc-indent-${block.indent ?? 0}` : "";
+    const el = make(tag, "hc-block" + kind);
+    for (const item of block.content) el.append(inlineNode(item));
+    // An empty block, or a last line after a line break, still needs a line box.
+    const text = blockText(block);
+    if (!text || text.endsWith("\n")) el.append("\u200B");
+    return el;
+  }
+
+  const isOverlay = (el) => el.classList.contains("hc-caret") || el.classList.contains("hc-selection");
+
+  class Composer extends globalThis.Element {
+    __init() {
+      if (this.__doc) return;
+      this.__doc = normalize([]);
+      this.__sel = at({ b: 0, o: 0 });
+      this.__cache = new Map();
+      if (!this.hasAttribute("tabindex")) this.setAttribute("tabindex", "0");
+      this.__render();
+    }
+    get value() { return toValue(this.__doc); }
+    set value(v) {
+      this.__doc = normalize(v);
+      const last = this.__doc.length - 1;
+      this.__sel = at({ b: last, o: blockLen(this.__doc[last]) });
+      this.__render();
+    }
+    get text() { return textOf(this.__doc); }
+    get markdown() { return toMarkdown(this.__doc); }
+    get isEmpty() { return !this.text.trim() && !this.__doc.some((b) => b.content.some(isChip)); }
+    get placeholder() { return this.getAttribute("placeholder") ?? ""; }
+    set placeholder(v) {
+      this.setAttribute("placeholder", String(v));
+      this.__render();
+    }
+    get disabled() { return this.hasAttribute("disabled"); }
+    set disabled(v) { if (v) this.setAttribute("disabled", ""); else this.removeAttribute("disabled"); }
+    get tabIndex() { return +(this.getAttribute("tabindex") ?? 0); }
+    set tabIndex(v) { this.setAttribute("tabindex", String(v)); }
+
+    // Rebuilds the children from the document. A block whose content is unchanged keeps
+    // its element, so only edited blocks are laid out again.
+    __render() {
+      const old = this.__cache;
+      const fresh = new Map();
+      const nodes = [];
+      this.__blocks = [];
+      let group = null;
+      for (const block of this.__doc) {
+        const key = JSON.stringify(block);
+        const reuse = old.get(key);
+        const el = reuse?.length ? reuse.pop() : blockElement(block);
+        if (!fresh.has(key)) fresh.set(key, []);
+        fresh.get(key).push(el);
+        this.__blocks.push(el);
+        const tag = block.type === "bullet" ? "ul" : block.type === "number" ? "ol" : block.type === "quote" ? "blockquote" : null;
+        if (!tag) {
+          group = null;
+          nodes.push(el);
+          continue;
+        }
+        if (group?.tag !== tag) {
+          group = { tag, el: make(tag, tag === "blockquote" ? "hc-quote" : "hc-list") };
+          nodes.push(group.el);
+        }
+        group.el.append(el);
+      }
+      this.__cache = fresh;
+      const doc = this.__doc;
+      if (doc.length === 1 && doc[0].type === "paragraph" && !doc[0].content.length && this.placeholder) {
+        const p = make("div", "hc-placeholder");
+        p.append(this.placeholder);
+        nodes.push(p);
+      }
+      this.replaceChildren(...nodes, ...[...this.children].filter(isOverlay));
+    }
+  }
+
+  globalThis.__upgrades.set("hui-composer", (el) => {
+    Object.setPrototypeOf(el, Composer.prototype);
+    el.__init();
+  });
+  // Composers written in the page's HTML are set up before its DOMContentLoaded listeners run.
+  const ready = globalThis.__ready;
+  globalThis.__ready = () => {
+    document.querySelectorAll("hui-composer");
+    ready();
+  };
+
   globalThis.__hc = {
     normalize, toValue, blockLen, blockText, stylesAt, typingStyles, textOf, toMarkdown,
     graphemeStart, graphemeEnd, wordStart, wordEnd, order, collapsed, cmp,

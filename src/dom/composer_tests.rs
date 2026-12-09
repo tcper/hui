@@ -118,3 +118,92 @@ fn model_writes_slack_markdown() {
     );
     assert_eq!(hc(&page, &format!("__hc.textOf(__hc.normalize({doc})).split('\\n')[0]")), json!("a b c d e @ana"));
 }
+
+fn composer_page(attrs: &str) -> Page {
+    let html = format!(r#"<style>body {{ margin: 0 }} hui-composer {{ width: 400px }}</style><hui-composer id="c" {attrs}></hui-composer><script>window.c = document.getElementById("c");</script>"#);
+    let mut page = Page::load(&html, Files::Embedded(vec![]), "hui-test-composer").unwrap();
+    page.resolve();
+    page
+}
+
+const EXAMPLE: &str = r#"[
+    { type: "paragraph", content: [
+        { text: "Pushed the " }, { text: "scroll fix", bold: true }, { text: " to " }, { text: "main", code: true }, { text: ", " },
+        { chip: { kind: "user", id: "U12", label: "@ana" } }, { text: " docs", link: "https://example.com/docs" } ] },
+    { type: "bullet", indent: 0, content: [{ text: "first" }] },
+    { type: "number", indent: 1, content: [{ text: "nested" }] },
+    { type: "quote", content: [{ text: "said" }] },
+    { type: "code", text: "let x = 1;" }
+]"#;
+
+#[test]
+fn composer_renders_its_value_as_styled_dom() {
+    let mut page = composer_page("");
+    page.eval("set", &format!("c.value = {EXAMPLE};"));
+    assert_eq!(
+        hc(&page, "[...c.querySelectorAll('.hc-block')].map((e) => e.outerHTML)"),
+        json!([
+            r#"<div class="hc-block hc-paragraph">Pushed the <b>scroll fix</b> to <code>main</code>, <span class="hc-chip hc-chip-user" data-id="U12" contenteditable="false">@ana</span><a href="https://example.com/docs"> docs</a></div>"#,
+            r#"<li class="hc-block hc-indent-0">first</li>"#,
+            r#"<li class="hc-block hc-indent-1">nested</li>"#,
+            r#"<div class="hc-block">said</div>"#,
+            r#"<pre class="hc-block hc-code">let x = 1;</pre>"#,
+        ])
+    );
+    assert_eq!(hc(&page, "[...c.children].map((e) => e.localName + '.' + e.className).filter((s) => !s.includes('hc-caret') && !s.includes('hc-selection'))"),
+        json!(["div.hc-block hc-paragraph", "ul.hc-list", "ol.hc-list", "blockquote.hc-quote", "pre.hc-block hc-code"]));
+    let expected: Value = hc(&page, &format!("__hc.toValue(__hc.normalize({EXAMPLE}))"));
+    assert_eq!(hc(&page, "c.value"), expected, "value reads back what was set");
+    assert!(page.errors.is_empty(), "{:?}", page.errors);
+}
+
+#[test]
+fn composer_normalizes_bad_values() {
+    let mut page = composer_page("");
+    let empty = json!([p(json!([]))]);
+    for (input, want) in [
+        ("null", empty.clone()),
+        ("'hi'", json!([p(json!([{ "text": "hi" }]))])),
+        (r#"[{type:"nope",content:[{text:"x"}]}]"#, json!([p(json!([{ "text": "x" }]))])),
+        (r#"[{type:"paragraph"}]"#, empty.clone()),
+        ("[{type:'bullet',indent:9,content:[{text:'x'},{bad:1},null]}]", json!([{ "type": "bullet", "indent": 4, "content": [{ "text": "x" }] }])),
+    ] {
+        page.eval("set", &format!("c.value = {input};"));
+        assert_eq!(hc(&page, "c.value"), want, "{input}");
+    }
+    assert!(page.errors.is_empty(), "{:?}", page.errors);
+}
+
+#[test]
+fn composer_text_markdown_and_is_empty() {
+    let mut page = composer_page("");
+    assert_eq!(hc(&page, "[c.isEmpty, c.text, c.markdown]"), json!([true, "", ""]));
+    page.eval("set", &format!("c.value = {EXAMPLE};"));
+    assert_eq!(hc(&page, "c.isEmpty"), json!(false));
+    assert_eq!(hc(&page, "c.text.split('\\n')[0]"), json!("Pushed the scroll fix to main, @ana docs"));
+    assert_eq!(hc(&page, "c.markdown.split('\\n')[0]"), json!("Pushed the *scroll fix* to `main`, @ana<https://example.com/docs| docs>"));
+    page.eval("set", "c.value = [{type:'paragraph',content:[{text:'  \\n '}]}];");
+    assert_eq!(hc(&page, "c.isEmpty"), json!(true), "whitespace alone is empty");
+}
+
+#[test]
+fn composer_shows_its_placeholder_when_empty() {
+    let mut page = composer_page(r#"placeholder="Message #general""#);
+    let shown = "(() => { const p = c.querySelector('.hc-placeholder'); return p ? p.textContent : null; })()";
+    assert_eq!(hc(&page, shown), json!("Message #general"));
+    assert_eq!(hc(&page, "c.placeholder"), json!("Message #general"));
+    page.eval("set", "c.value = 'x';");
+    assert_eq!(hc(&page, shown), Value::Null);
+    page.eval("set", "c.value = []; c.placeholder = 'Reply';");
+    assert_eq!(hc(&page, shown), json!("Reply"));
+}
+
+#[test]
+fn composer_is_upgraded_when_created_from_script() {
+    let mut page = page();
+    page.eval("make", "window.made = document.createElement('hui-composer'); document.body.append(made);");
+    assert_eq!(hc(&page, "[Array.isArray(made.value), made.tabIndex, made.getAttribute('tabindex')]"), json!([true, 0, "0"]));
+    let mut parsed = composer_page(r#"tabindex="3""#);
+    parsed.resolve();
+    assert_eq!(hc(&parsed, "[Array.isArray(c.value), c.getAttribute('tabindex')]"), json!([true, "3"]), "keeps its own tabindex");
+}

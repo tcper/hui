@@ -34,6 +34,33 @@ select {
 select:focus { outline: 2px solid #4D90FE; }
 input[type="file"] > label { margin-left: 6px; }
 input[type="range"] { display: inline-block; width: 130px; height: 18px; vertical-align: middle; border: 0; background: transparent; }
+hui-composer {
+    display: block;
+    position: relative;
+    box-sizing: border-box;
+    min-height: 2.4em;
+    max-height: 40vh;
+    overflow-y: auto;
+    padding: 8px 10px;
+    border: 1px solid #bbb;
+    border-radius: 8px;
+    background: #fff;
+    cursor: text;
+    font: 14px/1.45 system-ui, sans-serif;
+}
+hui-composer:focus { outline: none; border-color: #1164a3; }
+hui-composer .hc-block { margin: 0; white-space: pre-wrap; word-wrap: break-word; }
+hui-composer .hc-list { margin: 0; padding-left: 1.6em; }
+hui-composer .hc-indent-1 { margin-left: 1.6em; }
+hui-composer .hc-indent-2 { margin-left: 3.2em; }
+hui-composer .hc-indent-3 { margin-left: 4.8em; }
+hui-composer .hc-indent-4 { margin-left: 6.4em; }
+hui-composer .hc-quote { margin: 0; padding-left: 10px; border-left: 3px solid #ddd; color: #555; }
+hui-composer .hc-code { padding: 6px 8px; border: 1px solid #e2e2e2; border-radius: 4px; background: #f6f6f6; font: 12px/1.45 ui-monospace, Menlo, monospace; }
+hui-composer code { padding: 0 2px; border: 1px solid #e0e0e0; border-radius: 3px; background: #f1f1f1; color: #c7254e; font: 0.9em ui-monospace, Menlo, monospace; }
+hui-composer a { color: #1264a3; text-decoration: underline; }
+hui-composer .hc-chip { border-radius: 3px; background: #e8f5fa; color: #1264a3; }
+hui-composer .hc-placeholder { position: absolute; top: 8px; left: 10px; color: #999; pointer-events: none; }
 "#;
 
 thread_local! {
