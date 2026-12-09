@@ -1,16 +1,20 @@
 #!/bin/sh
 # Publishes the npm packages for a release: the platform packages with the binaries from
-# that GitHub release, then hui-rs itself. Needs NPM_TOKEN in the environment; the token is
-# read from there and never written to disk. NPM_DRY_RUN=1 checks everything without uploading.
+# that GitHub release, then hui-rs itself. By hand it uses your `npm login` and npm asks for
+# your two-factor code. In GitHub Actions it uses npm trusted publishing (no token). If
+# NPM_TOKEN is set, that token is used instead; it is never written to disk.
+# NPM_DRY_RUN=1 checks everything without uploading.
 #
-#   NPM_TOKEN=... npm/publish.sh 0.6.0 [directory with the release .tar.gz files]
+#   npm/publish.sh 0.6.0 [directory with the release .tar.gz files]
 set -eu
 version=${1:?usage: npm/publish.sh VERSION [ARCHIVE_DIR]}
 here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-printf '//registry.npmjs.org/:_authToken=${NPM_TOKEN}\n' > "$work/npmrc"
-export NPM_CONFIG_USERCONFIG="$work/npmrc"
+if [ -n "${NPM_TOKEN:-}" ]; then
+  printf '//registry.npmjs.org/:_authToken=${NPM_TOKEN}\n' > "$work/npmrc"
+  export NPM_CONFIG_USERCONFIG="$work/npmrc"
+fi
 dry=${NPM_DRY_RUN:+--dry-run}
 
 archives=${2:-$work/archives}
