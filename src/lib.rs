@@ -160,6 +160,7 @@
 mod dom;
 mod files;
 mod render;
+mod socket;
 
 use blitz_traits::events::{
     BlitzImeEvent, BlitzKeyEvent, BlitzPointerEvent, BlitzPointerId, BlitzWheelDelta, BlitzWheelEvent, KeyState,

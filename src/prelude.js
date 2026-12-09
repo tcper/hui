@@ -935,6 +935,107 @@
     for (const fn of [...(rustListeners.get(name) ?? [])]) fn(data);
   };
 
+  class DOMException extends Error {
+    constructor(message = "", name = "Error") { super(message); this.name = name; }
+  }
+  // An event target that is not a node, with `on<type>` handlers: sockets and event sources.
+  class Target {
+    addEventListener(type, fn, opts) {
+      if (!fn) return;
+      this.__l ??= {};
+      (this.__l[type] ??= []).push({ fn, once: !!opts?.once });
+    }
+    removeEventListener(type, fn) {
+      const list = this.__l?.[type];
+      const i = list ? list.findIndex((l) => l.fn === fn) : -1;
+      if (i >= 0) list.splice(i, 1);
+    }
+    dispatchEvent(event) {
+      event.target = event.currentTarget = this;
+      const call = (fn) => {
+        try { typeof fn === "function" ? fn.call(this, event) : fn.handleEvent(event); }
+        catch (e) { console.error(e && e.stack ? e.stack : String(e)); }
+      };
+      if (this["on" + event.type]) call(this["on" + event.type]);
+      for (const l of (this.__l?.[event.type] ?? []).slice()) {
+        if (l.once) this.removeEventListener(event.type, l.fn);
+        call(l.fn);
+        if (event.__stopNow) break;
+      }
+      return !event.defaultPrevented;
+    }
+  }
+  class MessageEvent extends Event {
+    constructor(type, init = {}) { super(type, init); this.data = init.data ?? null; this.origin = init.origin ?? ""; this.lastEventId = init.lastEventId ?? ""; }
+  }
+  class CloseEvent extends Event {
+    constructor(type, init = {}) { super(type, init); this.code = init.code ?? 0; this.reason = init.reason ?? ""; this.wasClean = !!init.wasClean; }
+  }
+  const conns = new Map();
+  const originOf = (url) => { const m = /^\w+:\/\/[^/?#]+/.exec(url); return m ? m[0] : ""; };
+  class WebSocket extends Target {
+    constructor(url, protocols = []) {
+      super();
+      url = new URL(String(url), location.href).href.replace(/^http/, "ws");
+      if (!/^wss?:/.test(url)) throw new DOMException(`WebSocket URL must use ws or wss: ${url}`, "SyntaxError");
+      Object.assign(this, { url, readyState: 0, protocol: "", extensions: "", binaryType: "blob", bufferedAmount: 0 });
+      this.__id = H.wsOpen(url, (Array.isArray(protocols) ? protocols : [protocols]).map(String));
+      conns.set(this.__id, this);
+    }
+    send(data) {
+      if (this.readyState === 0) throw new DOMException("WebSocket is still connecting", "InvalidStateError");
+      if (this.readyState !== 1) return;
+      if (typeof data === "string") H.wsSend(this.__id, data, null);
+      else H.wsSend(this.__id, null, Array.from(bytesOf(data)));
+    }
+    close(code = 1000, reason = "") {
+      if (this.readyState >= 2) return;
+      this.readyState = 2;
+      H.wsClose(this.__id, code, String(reason));
+    }
+  }
+  class EventSource extends Target {
+    constructor(url, init = {}) {
+      super();
+      Object.assign(this, { url: new URL(String(url), location.href).href, readyState: 0, withCredentials: !!init.withCredentials });
+      this.__id = H.sseOpen(this.url);
+      conns.set(this.__id, this);
+    }
+    close() {
+      if (this.readyState === 2) return;
+      this.readyState = 2;
+      H.sseClose(this.__id);
+      conns.delete(this.__id);
+    }
+  }
+  for (const [C, states] of [[WebSocket, ["CONNECTING", "OPEN", "CLOSING", "CLOSED"]], [EventSource, ["CONNECTING", "OPEN", "CLOSED"]]])
+    states.forEach((name, i) => { C[name] = C.prototype[name] = i; });
+  globalThis.__sock = (id, kind, a, b, c) => {
+    const t = conns.get(id);
+    if (!t) return;
+    const sse = t instanceof EventSource;
+    if (kind === "open") {
+      t.readyState = 1;
+      if (!sse) t.protocol = a;
+      t.dispatchEvent(new Event("open"));
+    } else if (kind === "text" || kind === "binary") {
+      const bytes = kind === "binary" && new Uint8Array(a);
+      const data = !bytes ? a : t.binaryType === "arraybuffer" ? bytes.buffer : new Blob([bytes]);
+      t.dispatchEvent(new MessageEvent("message", { data, origin: originOf(t.url) }));
+    } else if (kind === "sse") {
+      if (t.readyState !== 2) t.dispatchEvent(new MessageEvent(a, { data: b, lastEventId: c, origin: originOf(t.url) }));
+    } else if (kind === "error") {
+      if (sse && t.readyState !== 2) t.readyState = 0;
+      t.dispatchEvent(new Event("error"));
+    } else if (kind === "close") {
+      conns.delete(id);
+      t.readyState = sse ? 2 : 3;
+      if (sse) t.dispatchEvent(new Event("error"));
+      else t.dispatchEvent(new CloseEvent("close", { code: a, reason: b, wasClean: c }));
+    }
+  };
+  Object.assign(globalThis, { WebSocket, EventSource, MessageEvent, CloseEvent, DOMException });
+
   const b64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
   globalThis.btoa = (s) => {
     s = String(s);

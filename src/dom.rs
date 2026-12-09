@@ -391,6 +391,64 @@ pub type Command = Arc<dyn Fn(&str) -> Result<String, String> + Send + Sync>;
 pub enum Inbound {
     Reply { id: u32, result: Result<String, String> },
     Event { name: String, json: String },
+    Socket { id: u32, event: crate::socket::SocketEvent },
+}
+
+/// The page's open `WebSocket`s and `EventSource`s. Dropping it closes them all.
+#[derive(Default)]
+struct Conns {
+    sockets: HashMap<u32, mpsc::Sender<crate::socket::Outgoing>>,
+    sources: HashMap<u32, StopOnDrop>,
+}
+
+struct StopOnDrop(Arc<std::sync::atomic::AtomicBool>);
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// Connection ids are unique across pages, so events from a page that was reloaded away
+/// never reach the new one.
+static NEXT_CONN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+
+fn bind_conns<'js>(ctx: &Ctx<'js>, bridge: &Rc<Bridge>, conns: &Rc<RefCell<Conns>>) -> rquickjs::Result<()> {
+    use crate::socket::{Outgoing, open_event_source, open_websocket};
+    let host: Object = ctx.globals().get("__host")?;
+    let (b, c) = (bridge.clone(), conns.clone());
+    host.set("wsOpen", Function::new(ctx.clone(), move |url: String, protocols: Vec<String>| {
+        let id = NEXT_CONN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        c.borrow_mut().sockets.insert(id, open_websocket(id, url, protocols, b.tx.clone(), b.bell.clone()));
+        id
+    })?)?;
+    let c = conns.clone();
+    host.set("wsSend", Function::new(ctx.clone(), move |id: u32, text: Option<String>, bytes: Option<Vec<u8>>| {
+        if let Some(out) = c.borrow().sockets.get(&id) {
+            let _ = out.send(match (text, bytes) {
+                (Some(t), _) => Outgoing::Text(t),
+                (None, b) => Outgoing::Binary(b.unwrap_or_default()),
+            });
+        }
+    })?)?;
+    let c = conns.clone();
+    host.set("wsClose", Function::new(ctx.clone(), move |id: u32, code: u16, reason: String| {
+        if let Some(out) = c.borrow().sockets.get(&id) {
+            let _ = out.send(Outgoing::Close(code, reason));
+        }
+    })?)?;
+    let (b, c) = (bridge.clone(), conns.clone());
+    host.set("sseOpen", Function::new(ctx.clone(), move |url: String| {
+        let id = NEXT_CONN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        open_event_source(id, url, stop.clone(), b.tx.clone(), b.bell.clone());
+        c.borrow_mut().sources.insert(id, StopOnDrop(stop));
+        id
+    })?)?;
+    let c = conns.clone();
+    host.set("sseClose", Function::new(ctx.clone(), move |id: u32| {
+        c.borrow_mut().sources.remove(&id);
+    })?)
 }
 
 /// The app's commands and the channel from Rust to the page. It outlives any one page, so
@@ -493,6 +551,7 @@ pub struct Page {
     timers: Rc<RefCell<Vec<Timer>>>,
     fetch_rx: mpsc::Receiver<FetchDone>,
     fetches: Rc<Cell<usize>>,
+    conns: Rc<RefCell<Conns>>,
     /// The `<select>` whose option list should be shown, set when JS opens one.
     pub open_select: Rc<Cell<Option<NodeId>>>,
     /// A file `<input>` waiting for the user to pick files, and whether it takes several.
@@ -654,16 +713,18 @@ impl Page {
         let timers = Rc::new(RefCell::new(vec![]));
         let (fetch_tx, fetch_rx) = mpsc::channel();
         let fetches = Rc::new(Cell::new(0));
+        let conns = Rc::new(RefCell::new(Conns::default()));
         let open_select = Rc::new(Cell::new(None));
         let (pick_files, picked) = (Rc::new(Cell::new(None)), Rc::new(RefCell::new(HashSet::new())));
         js.with(|ctx| {
             bind(&ctx, &doc, &open_select)?;
             bind_host(&ctx, &files, &timers, &fetch_tx, &fetches, storage_key)?;
             bind_files(&ctx, &pick_files, &picked)?;
-            bind_bridge(&ctx, &bridge)
+            bind_bridge(&ctx, &bridge)?;
+            bind_conns(&ctx, &bridge, &conns)
         })
         .map_err(|e| e.to_string())?;
-        let mut page = Page { doc, errors: vec![], title, timers, fetch_rx, fetches, open_select, pick_files, picked, bridge, files: files.clone(), unhandled, js, _rt: rt };
+        let mut page = Page { doc, errors: vec![], title, timers, fetch_rx, fetches, conns, open_select, pick_files, picked, bridge, files: files.clone(), unhandled, js, _rt: rt };
         page.eval("prelude.js", PRELUDE);
         for (src, inline, module) in classic.into_iter().chain(deferred) {
             let (name, code) = match src {
@@ -774,10 +835,30 @@ impl Page {
         self.call("__filesChosen", (jid(input), paths, sizes, mtimes));
     }
 
+    fn socket_event(&mut self, id: u32, event: crate::socket::SocketEvent) {
+        use crate::socket::SocketEvent::*;
+        match event {
+            Open(protocol) => self.call("__sock", (id, "open", protocol)),
+            Text(text) => self.call("__sock", (id, "text", text)),
+            Binary(bytes) => self.call("__sock", (id, "binary", bytes)),
+            Sse { kind, data, id: last } => self.call("__sock", (id, "sse", kind, data, last)),
+            Error(why) => self.call("__sock", (id, "error", why)),
+            Closed { code, reason, clean } => {
+                let mut conns = self.conns.borrow_mut();
+                conns.sockets.remove(&id);
+                conns.sources.remove(&id);
+                drop(conns);
+                self.call("__sock", (id, "close", code, reason, clean));
+            }
+        }
+    }
+
     /// When the page next needs to run without user input, if ever.
     pub fn next_wake(&self) -> Option<Instant> {
         let timer = self.timers.borrow().iter().map(|t| t.due).min();
-        let busy = self.fetches.get() > 0 || (self.bridge.pending.get() > 0 && self.bridge.bell.is_none());
+        let conns = self.conns.borrow();
+        let waiting = self.bridge.pending.get() > 0 || !conns.sockets.is_empty() || !conns.sources.is_empty();
+        let busy = self.fetches.get() > 0 || (waiting && self.bridge.bell.is_none());
         let frame = (busy || self.doc.borrow().is_animating()).then(|| Instant::now() + Duration::from_millis(16));
         timer.into_iter().chain(frame).min()
     }
@@ -796,6 +877,7 @@ impl Page {
                     self.call("__invokeDone", (id, ok, payload));
                 }
                 Inbound::Event { name, json } => self.call("__emit", (name, json)),
+                Inbound::Socket { id, event } => self.socket_event(id, event),
             }
         }
         while let Ok(done) = self.fetch_rx.try_recv() {
@@ -1272,6 +1354,94 @@ mod tests {
         click(&mut page, "#site");
         assert_eq!(text(&page, "#out"), "start:/ pop:/about?tab=2 pop:/about?tab=2 pop:/settings");
         assert_eq!(super::OPENED.with(|o| o.borrow().clone()), ["https://example.com/x"]);
+    }
+
+    fn run_until(page: &mut Page, expr: &str) {
+        let end = Instant::now() + Duration::from_secs(10);
+        while js(page, expr) != "true" && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(5));
+            page.tick();
+        }
+        assert_eq!(js(page, expr), "true", "timed out waiting for {expr}; log: {}", js(page, "log.join(' | ')"));
+    }
+
+    #[test]
+    fn websockets_send_and_receive_text_and_bytes_and_close_with_a_code() {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = server.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let (stream, _) = server.accept().unwrap();
+            let mut ws = tungstenite::accept_hdr(stream, |req: &tungstenite::handshake::server::Request, mut res: tungstenite::handshake::server::Response| {
+                if req.headers().get("Sec-WebSocket-Protocol").is_some_and(|p| p.to_str().unwrap().contains("chat")) {
+                    res.headers_mut().insert("Sec-WebSocket-Protocol", "chat".parse().unwrap());
+                }
+                Ok(res)
+            })
+            .unwrap();
+            ws.send(tungstenite::Message::text("welcome")).unwrap();
+            loop {
+                match ws.read() {
+                    Ok(tungstenite::Message::Text(t)) if t.as_str() == "bye" => {
+                        ws.close(Some(tungstenite::protocol::CloseFrame { code: 4000.into(), reason: "done".into() })).unwrap();
+                    }
+                    Ok(tungstenite::Message::Text(t)) => ws.send(tungstenite::Message::text(format!("echo:{t}"))).unwrap(),
+                    Ok(tungstenite::Message::Binary(b)) => ws.send(tungstenite::Message::binary(b.iter().rev().copied().collect::<Vec<u8>>())).unwrap(),
+                    Ok(_) => {}
+                    Err(_) => break,
+                }
+            }
+        });
+        let html = format!(r#"<script>
+            window.log = [];
+            const ws = new WebSocket("ws://127.0.0.1:{port}/chat", ["chat"]);
+            ws.binaryType = "arraybuffer";
+            ws.onopen = () => {{ log.push("open " + ws.protocol + " " + ws.readyState); ws.send("hi"); ws.send(new Uint8Array([1, 2, 3])); }};
+            ws.addEventListener("message", (e) => {{
+                log.push(typeof e.data === "string" ? e.data : "bytes " + [...new Uint8Array(e.data)]);
+                if (log.length === 4) ws.send("bye");
+            }});
+            ws.onclose = (e) => log.push(`close ${{e.code}} ${{e.reason}} ${{e.wasClean}} ${{ws.readyState}}`);
+            try {{ ws.send("too early"); }} catch (e) {{ log.push(e.name); }}
+        </script>"#);
+        let mut page = Page::load(&html, Files::Embedded(vec![]), "hui-test-ws").unwrap();
+        run_until(&mut page, "log.some((l) => l.startsWith('close'))");
+        assert_eq!(js(&page, "log.join(' | ')"), "InvalidStateError | open chat 1 | welcome | echo:hi | bytes 3,2,1 | close 4000 done true 3");
+        assert!(page.errors.is_empty(), "{:?}", page.errors);
+        assert!(page.next_wake().is_none(), "a closed socket keeps the page awake");
+    }
+
+    #[test]
+    fn event_sources_get_typed_events_and_resume_from_the_last_id() {
+        use std::io::{Read, Write};
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = server.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
+            let (mut first, _) = server.accept().unwrap();
+            let _ = first.read(&mut [0; 1024]).unwrap();
+            write!(first, "{head}: comment\nretry: 20\nid: 7\nevent: hello\ndata: a\ndata: b\n\n").unwrap();
+            drop(first);
+            let (mut second, _) = server.accept().unwrap();
+            let mut req = [0; 1024];
+            let n = second.read(&mut req).unwrap();
+            let req = String::from_utf8_lossy(&req[..n]).to_lowercase();
+            let last = req.lines().find_map(|l| l.strip_prefix("last-event-id: ")).unwrap_or("none").to_string();
+            write!(second, "{head}data: resumed after {last}\n\n").unwrap();
+            std::thread::sleep(Duration::from_secs(5));
+        });
+        let html = format!(r#"<script>
+            window.log = [];
+            const es = new EventSource("http://127.0.0.1:{port}/events");
+            es.onopen = () => log.push("open " + es.readyState);
+            es.addEventListener("hello", (e) => log.push(`hello ${{JSON.stringify(e.data)}} id ${{e.lastEventId}}`));
+            es.onmessage = (e) => {{ log.push(e.data); es.close(); log.push("closed " + es.readyState); }};
+            es.onerror = () => log.push("error " + es.readyState);
+        </script>"#);
+        let mut page = Page::load(&html, Files::Embedded(vec![]), "hui-test-sse").unwrap();
+        run_until(&mut page, "log.includes('closed 2')");
+        assert_eq!(js(&page, "log.join(' | ')"), r#"open 1 | hello "a\nb" id 7 | error 0 | open 1 | resumed after 7 | closed 2"#);
+        assert!(page.errors.is_empty(), "{:?}", page.errors);
+        assert!(page.next_wake().is_none(), "a closed event source keeps the page awake");
     }
 
     fn js(page: &Page, expr: &str) -> String {

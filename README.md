@@ -24,7 +24,7 @@ hui (**H**TML **UI**) turns an `index.html`, its CSS and its JavaScript into a n
 
 - **Real CSS.** The page is styled and laid out by [Blitz](https://github.com/DioxusLabs/blitz): the cascade comes from Stylo (Firefox's style engine), and block, inline, flex and grid layout come from Taffy and parley.
 - **Native drawing.** [GPUI](https://www.gpui.rs), the GPU-accelerated UI toolkit behind the [Zed](https://zed.dev) editor, draws the result.
-- **A real DOM and web APIs.** Scripts run in an embedded [QuickJS](https://bellard.org/quickjs/) engine with the DOM, events, timers, promises, ES modules, `fetch` and `localStorage`. The browser builds of **Preact, Vue and React** run unchanged.
+- **A real DOM and web APIs.** Scripts run in an embedded [QuickJS](https://bellard.org/quickjs/) engine with the DOM, events, timers, promises, ES modules, `fetch`, `WebSocket`, `EventSource` and `localStorage`. The browser builds of **Preact, Vue and React** run unchanged.
 
 There is no WebView, no Chromium and no system browser. The whole runtime is one Rust binary of about **10 MB**.
 
@@ -227,7 +227,7 @@ main.js ──▶ QuickJS ◀──── capture / target / bubble ── Blitz
 - **CSS:** selectors, the cascade, custom properties, `calc()`, block, inline, flex and grid layout, absolute and fixed positioning, `z-index`, `:hover`, transitions and `@keyframes` animations. Drawn: backgrounds, linear and radial gradients, `translate` (and `rotate`/`scale` for a box's background and borders), borders, `border-radius`, `box-shadow`, `outline`, `opacity`, `overflow` clipping and scrolling, images, list markers, and text with its font, weight, style, decorations and shadow. Eight test pages match Chrome's rendering.
 - **DOM:** finding (`querySelector`, `closest`), tree changes (`createElement`, `append`, `insertBefore`, `remove`, `cloneNode`), content (`textContent`, `innerHTML`), attributes (`classList`, `dataset`, `style`), forms (`value`, `checked`, `focus`), and layout (`getBoundingClientRect`).
 - **Events:** capture, target and bubble phases, `preventDefault`, `stopPropagation`, `once`, inline `on*` handlers and `on*` properties, and mouse, click, keyboard, `input`, `change`, focus and blur events.
-- **Web APIs:** timers, `requestAnimationFrame`, promises, `<script type="module">`, `<link rel="stylesheet">`, `fetch` (app files and http), `localStorage`, `location.hash` and `history`.
+- **Web APIs:** timers, `requestAnimationFrame`, promises, `<script type="module">`, `<link rel="stylesheet">`, `fetch` (app files and http), `WebSocket` (`ws` and `wss`), `EventSource` (reconnects with `Last-Event-ID`), `localStorage`, `location.hash` and `history`.
 - **Forms:** text, password, select (with a popup list), radio, checkbox, textarea, range and file inputs (with the system file picker), labels, Tab focus, `submit` and `reset` with `required` checks, `FormData`, and IME text input.
 - **Frameworks:** Preact, Vue 3 and React 18 browser builds, tested by typing and clicking through each example.
 
@@ -242,6 +242,7 @@ src/
 ├── dom.rs          The Blitz document, the QuickJS bindings, events, timers and fetch
 ├── files.rs        App files: stylesheets, ES modules and fetch read from here
 ├── prelude.js      The JS-side DOM and web APIs: Node, Element, Event, timers, fetch
+├── socket.rs       WebSocket and EventSource connections, one thread each
 ├── render.rs       Draws Blitz's boxes and text with GPUI
 └── template/       The project that `hui create` writes
 examples/
@@ -283,6 +284,10 @@ hui is an early experiment. Until 1.0, minor versions may break the API.
 Issues and pull requests are welcome.
 
 ## Changelog
+
+### Unreleased
+
+- `WebSocket` and `EventSource` with the browser API, for live data such as chat. Each connection runs on a Rust thread and wakes the window when a message arrives; `wss` uses rustls.
 
 ### 0.6.0
 
