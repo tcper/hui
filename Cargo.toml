@@ -1,6 +1,6 @@
 [package]
 name = "hui-rs"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2024"
 description = "Write desktop apps in HTML + JS, rendered natively by GPUI. No browser engine, ~3 MB binary."
 license = "MIT"

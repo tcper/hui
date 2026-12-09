@@ -284,14 +284,14 @@ The npm job signs in with npm trusted publishing, so it needs no token. Each of 
 
 ## Status
 
-The latest release is **v0.6.0**, on [crates.io](https://crates.io/crates/hui-rs), on [npm](https://www.npmjs.com/package/hui-rs), and as a [GitHub release](https://github.com/tcper/hui/releases/tag/v0.6.0) with prebuilt macOS binaries.
+The latest release is **v0.7.0**, on [crates.io](https://crates.io/crates/hui-rs), on [npm](https://www.npmjs.com/package/hui-rs), and as a [GitHub release](https://github.com/tcper/hui/releases/tag/v0.7.0) with prebuilt macOS binaries.
 
 hui is an early experiment. Until 1.0, minor versions may break the API.
 Issues and pull requests are welcome.
 
 ## Changelog
 
-### Unreleased
+### 0.7.0
 
 - `WebSocket` and `EventSource` with the browser API, for live data such as chat. Each connection runs on a Rust thread and wakes the window when a message arrives; `wss` uses rustls.
 - Scrolling from scripts: `scrollTop`/`scrollLeft` (read and set), `scrollHeight`, `clientHeight`, `scrollTo`, `scrollBy`, `scrollIntoView` (scroll containers too), `window.scrollY`, and `scroll` events on elements and the page.
