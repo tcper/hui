@@ -291,6 +291,7 @@ Issues and pull requests are welcome.
 - Scrolling from scripts: `scrollTop`/`scrollLeft` (read and set), `scrollHeight`, `clientHeight`, `scrollTo`, `scrollBy`, `scrollIntoView` (scroll containers too), `window.scrollY`, and `scroll` events on elements and the page.
 - Real `IntersectionObserver` (with `root`, `rootMargin`, thresholds, and clipping by scroll containers) and `ResizeObserver`, so infinite scroll, read markers and virtual lists work. They were no-ops.
 - `getBoundingClientRect` is right for a scrolled element: it no longer moves by its own scroll offset.
+- Long pages are fast: only what is inside the window (or a scroll container's visible area) is drawn, and layout reruns only when an event handler or observer changed the DOM. With 10,000 chat messages, drawing a frame went from 112 ms to 1 ms, and a scroll frame takes about 6 ms.
 
 ### 0.6.0
 

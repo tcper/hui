@@ -992,19 +992,21 @@ impl Page {
                 let mut doc = self.doc.borrow_mut();
                 doc.handle_messages();
                 doc.resolve(seconds);
+                // hui has no accessibility tree, so this flag is free to mean "the DOM changed
+                // since this layout".
+                doc.clear_changes();
                 doc.has_pending_events()
             };
             if pending {
                 let mut doc = self.doc.borrow_mut();
                 let handler = JsEvents { js: &self.js, errors: &mut self.errors };
                 EventDriver::new(&mut *doc, handler).flush_pending_events();
+                drop(doc);
+                self.run_jobs();
             }
             self.call("__afterLayout", ());
-            let changed = {
-                let doc = self.doc.borrow();
-                doc.has_pending_events() || doc.has_changes()
-            };
-            if !changed {
+            let doc = self.doc.borrow();
+            if !doc.has_changes() && !doc.has_pending_events() {
                 break;
             }
         }
@@ -1463,9 +1465,26 @@ mod tests {
         assert!(page.errors.is_empty(), "{:?}", page.errors);
         assert_eq!(
             js(&page, "log.join(' | ')"),
-            "end 1801 of 2001 in 200 | scroll 1801 | top false | last visible true | size 200 | scroll 0 | top true \
+            "end 1801 of 2001 in 200 | scroll 1801 | size 200 | top false | last visible true | scroll 0 | top true \
              | last visible false | after load 2401 | size 300 | into view 1361 | scroll 1361 | page 500 | top false"
         );
+    }
+
+    #[test]
+    fn painting_skips_boxes_outside_the_window_but_draws_the_visible_ones() {
+        let html = r#"<style>body { margin: 0 } div { height: 40px; background: #4a8; margin-bottom: 10px }</style>
+            <script>for (let i = 0; i < 2000; i++) document.body.append(document.createElement("div")); scrollTo(0, 50000);</script>"#;
+        let mut page = Page::load(html, Files::Embedded(vec![]), "hui-test-cull").unwrap();
+        page.set_viewport(800, 600, 1.0);
+        page.resolve();
+        let doc = page.doc.borrow();
+        assert_eq!(doc.viewport_scroll().y, 50000.0);
+        let mut caches = crate::render::Caches::default();
+        let mut drawn = vec![];
+        let scroll = doc.viewport_scroll();
+        crate::render::Painter::new(&doc, &mut caches, &page.files).paint(doc.root_element().id, -scroll.x as f32, -scroll.y as f32, &mut drawn);
+        // 600px shows 12 boxes of 50px; the slack around the window adds a few more.
+        assert!((12..=20).contains(&drawn.len()), "drew {} boxes", drawn.len());
     }
 
     fn run_until(page: &mut Page, expr: &str) {

@@ -301,9 +301,37 @@ pub fn select_options(doc: &BaseDocument, select: NodeId) -> Vec<(usize, String,
 }
 
 pub struct Painter<'a> {
-    pub doc: &'a BaseDocument,
-    pub caches: &'a mut Caches,
-    pub files: &'a crate::files::Files,
+    doc: &'a BaseDocument,
+    caches: &'a mut Caches,
+    files: &'a crate::files::Files,
+    /// Where the current coordinate space sits in the window: elements inside a clipped or
+    /// translucent group are positioned relative to that group.
+    origin: (f32, f32),
+    /// The visible part of the window, `[left, top, right, bottom]`, narrowed by each
+    /// clipping ancestor. Nodes drawn wholly outside it are skipped.
+    visible: [f32; 4],
+}
+
+impl<'a> Painter<'a> {
+    pub fn new(doc: &'a BaseDocument, caches: &'a mut Caches, files: &'a crate::files::Files) -> Self {
+        let scale = doc.viewport().hidpi_scale;
+        let (w, h) = doc.viewport().window_size;
+        let visible = [0.0, 0.0, w as f32 / scale, h as f32 / scale];
+        Painter { doc, caches, files, origin: (0.0, 0.0), visible }
+    }
+
+    /// Whether a node at `x, y` (in the current space) can draw anything visible: its box,
+    /// or the content overflowing it in any direction. The slack covers shadows and outlines,
+    /// which are drawn outside the box but are not overflow.
+    fn can_show(&self, x: f32, y: f32, node: &blitz_dom::node::Node) -> bool {
+        const SLACK: f32 = 64.0;
+        let layout = node.final_layout();
+        let over = layout.scrollable_overflow_rect.rect();
+        let (x0, y0) = (self.origin.0 + x + over.left.min(0.0), self.origin.1 + y + over.top.min(0.0));
+        let (x1, y1) = (self.origin.0 + x + over.right.max(layout.size.width), self.origin.1 + y + over.bottom.max(layout.size.height));
+        let [left, top, right, bottom] = self.visible;
+        x1 + SLACK >= left && x0 - SLACK <= right && y1 + SLACK >= top && y0 - SLACK <= bottom
+    }
 }
 
 impl Painter<'_> {
@@ -464,6 +492,9 @@ impl Painter<'_> {
             }
             None => (x, y),
         };
+        if node.transform().is_none() && !self.can_show(x, y, node) {
+            return;
+        }
         let visible = styles.as_ref().is_none_or(|st| st.get_inherited_box().visibility == Visibility::Visible);
         let opacity = styles.as_ref().map_or(1.0, |st| st.get_effects().opacity);
 
@@ -483,12 +514,23 @@ impl Painter<'_> {
             }
         }
         {
+            let saved = (self.origin, self.visible);
+            if group {
+                self.origin = (self.origin.0 + gx, self.origin.1 + gy);
+            }
+            if clip {
+                let (ax, ay) = self.origin;
+                let [left, top, right, bottom] = self.visible;
+                let (w, h) = (l.size.width - l.border.left - l.border.right, l.size.height - l.border.top - l.border.bottom);
+                self.visible = [left.max(ax), top.max(ay), right.min(ax + w), bottom.min(ay + h)];
+            }
             let target = if group { &mut inner } else { &mut *out };
             let (cx, cy) = (x - gx, y - gy);
             if visible {
                 self.paint_content(node, styles.as_ref().map(|s| &***s), cx, cy, target);
             }
             self.paint_children(node, cx, cy, target);
+            (self.origin, self.visible) = saved;
         }
         if group {
             out.push(
