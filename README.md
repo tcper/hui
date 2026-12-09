@@ -59,6 +59,8 @@ cd myapp
 hui run
 ```
 
+While you work on it, run `hui dev` instead. It reloads the window whenever a file changes, and F12 opens an element inspector.
+
 Or try the examples in this repository:
 
 ```sh
@@ -158,7 +160,7 @@ main.js ──▶ QuickJS ◀──── capture / target / bubble ── Blitz
 
 ## What works today
 
-- **CSS:** selectors, the cascade, custom properties, `calc()`, block, inline, flex and grid layout, absolute and fixed positioning, `z-index`, `:hover`. Drawn: backgrounds, linear gradients, borders, `border-radius`, `box-shadow`, `outline`, `opacity`, `overflow` clipping and scrolling, images, list markers, and text with its font, weight, style, decorations and shadow. Eight test pages match Chrome's rendering.
+- **CSS:** selectors, the cascade, custom properties, `calc()`, block, inline, flex and grid layout, absolute and fixed positioning, `z-index`, `:hover`, transitions and `@keyframes` animations. Drawn: backgrounds, linear gradients, borders, `border-radius`, `box-shadow`, `outline`, `opacity`, `overflow` clipping and scrolling, images, list markers, and text with its font, weight, style, decorations and shadow. Eight test pages match Chrome's rendering.
 - **DOM:** finding (`querySelector`, `closest`), tree changes (`createElement`, `append`, `insertBefore`, `remove`, `cloneNode`), content (`textContent`, `innerHTML`), attributes (`classList`, `dataset`, `style`), forms (`value`, `checked`, `focus`), and layout (`getBoundingClientRect`).
 - **Events:** capture, target and bubble phases, `preventDefault`, `stopPropagation`, `once`, inline `on*` handlers and `on*` properties, and mouse, click, keyboard, `input`, `change`, focus and blur events.
 - **Web APIs:** timers, `requestAnimationFrame`, promises, `<script type="module">`, `<link rel="stylesheet">`, `fetch` (app files and http), `localStorage`, `location.hash` and `history`.
@@ -167,7 +169,7 @@ main.js ──▶ QuickJS ◀──── capture / target / bubble ── Blitz
 
 <img src="https://raw.githubusercontent.com/tcper/hui/main/docs/login.png" alt="The login example: email, masked password, role select, plan radios, a checked remember-me box with green label, a two-line bio and an experience slider" width="450">
 
-The full list is in the [API docs](https://tcper.github.io/hui/api/hui/). What comes next is in the [roadmap](ROADMAP.md): transitions, transforms, and `hui dev` with hot reload.
+The full list is in the [API docs](https://tcper.github.io/hui/api/hui/). What comes next is in the [roadmap](ROADMAP.md).
 
 ## Project layout
 
@@ -192,7 +194,7 @@ examples/
 ```sh
 cargo test                                         # DOM, events, timers, frameworks, scrolling
 cargo test --features screenshot --test visual     # compares tests/visual pages with Chrome
-cargo run -- run examples/todo
+cargo run -- dev examples/todo                     # reloads on change, F12 inspects
 cargo run --features screenshot -- shot examples/todo todo.png   # render offscreen to a PNG
 cargo build --release                              # ~10 MB binary in target/release/hui
 ```
@@ -214,6 +216,8 @@ Issues and pull requests are welcome.
 
 - Forms: `submit` and `reset` events with `required` checks, `FormData`, `<select>` with a popup list, radio groups, labels, range inputs, masked passwords, textarea values, and IME text input.
 - Clicks follow the browser's activation order, so `preventDefault()` on a checkbox, submit button or label works.
+- CSS transitions and `@keyframes` animations.
+- `hui dev`: reloads the app when a file changes, with an F12 element inspector.
 
 ### 0.2.0
 

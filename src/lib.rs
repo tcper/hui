@@ -44,7 +44,8 @@
 //!
 //! Or load a project folder at runtime with [`run`], and scaffold one with [`create`].
 //! The `hui` command does both: `cargo install hui-rs`, then `hui create myapp` and
-//! `hui run myapp`.
+//! `hui run myapp`. While you work on it, `hui dev myapp` ([`dev`]) reloads the app whenever
+//! a file changes, and F12 opens an element inspector.
 //!
 //! # Page lifecycle
 //!
@@ -66,7 +67,8 @@
 //! Drawn: backgrounds, linear gradients (first and last stop), borders, `border-radius`,
 //! `box-shadow`, `outline`, `opacity`, `overflow` clipping and scrolling, `z-index`,
 //! `position: fixed`, `<img>` with `object-fit`, `background-image: url()`, list markers,
-//! and text with its font, weight, style, decorations and shadow. Not drawn yet: radial
+//! and text with its font, weight, style, decorations and shadow. `transition` and
+//! `@keyframes` animations run, sampled at the real clock every frame. Not drawn yet: radial
 //! gradients, transforms, filters, `clip-path` and masks.
 //!
 //! # JavaScript
@@ -131,10 +133,10 @@ use blitz_traits::events::{
 };
 use dom::Page;
 use files::Files;
-use std::time::Instant;
+use std::time::{Duration, Instant, SystemTime};
 use gpui::{prelude::FluentBuilder, *};
 use keyboard_types::{Code, Key, Location};
-use std::{fs, path::Path, process::exit};
+use std::{fs, path::{Path, PathBuf}, process::exit};
 
 const INDEX_HTML: &str = include_str!("template/index.html");
 const MAIN_JS: &str = include_str!("template/main.js");
@@ -172,14 +174,43 @@ pub fn create(dir: impl AsRef<Path>) -> Result<(), String> {
 /// hui::run("ui");
 /// ```
 pub fn run(dir: impl AsRef<Path>) {
-    let dir = dir.as_ref();
+    open(load_dir(dir.as_ref()), None);
+}
+
+/// Opens the app in `dir` like [`run`], and reloads it whenever a file in `dir` changes.
+///
+/// Script errors show at the bottom of the window. Press F12 to inspect: the element under
+/// the mouse is outlined with its selector and size, and clicking it prints its box and
+/// main computed styles to the terminal.
+///
+/// ```no_run
+/// hui::dev("ui");
+/// ```
+pub fn dev(dir: impl AsRef<Path>) {
+    let dir = dir.as_ref().to_path_buf();
+    open(load_dir(&dir), Some(dir));
+}
+
+fn load_dir(dir: &Path) -> Result<Page, String> {
     let files = Files::Dir(dir.to_path_buf());
-    let html = files.read("index.html").unwrap_or_else(|e| {
-        eprintln!("{e}");
-        exit(1);
-    });
+    let html = files.read("index.html")?;
     let key = fs::canonicalize(dir).map(|p| p.display().to_string()).unwrap_or_default();
-    open(&html, files, &key);
+    Page::load(&html, files, &key)
+}
+
+/// The latest modification time of anything under `dir`, skipping hidden folders and build output.
+fn newest_change(dir: &Path) -> Option<SystemTime> {
+    let own = fs::metadata(dir).and_then(|m| m.modified()).ok();
+    let entries = fs::read_dir(dir).ok()?.flatten().filter(|e| {
+        let name = e.file_name();
+        let name = name.to_string_lossy();
+        !name.starts_with('.') && name != "node_modules" && name != "target"
+    });
+    let children = entries.filter_map(|e| {
+        let m = e.metadata().ok()?;
+        if m.is_dir() { newest_change(&e.path()) } else { m.modified().ok() }
+    });
+    children.chain(own).max()
 }
 
 /// Renders a page offscreen and returns the image, without opening a window.
@@ -242,12 +273,12 @@ impl App {
 
     /// Opens the window and runs until it closes.
     pub fn run(self) {
-        open(&self.html, Files::Embedded(self.files), "embedded");
+        open(Page::load(&self.html, Files::Embedded(self.files), "embedded"), None);
     }
 }
 
-fn open(html: &str, files: Files, storage_key: &str) {
-    let page = Page::load(html, files, storage_key).unwrap_or_else(|e| {
+fn open(page: Result<Page, String>, dev: Option<PathBuf>) {
+    let page = page.unwrap_or_else(|e| {
         eprintln!("{e}");
         exit(1);
     });
@@ -260,7 +291,15 @@ fn open(html: &str, files: Files, storage_key: &str) {
             titlebar: Some(TitlebarOptions { title: Some(title.into()), ..Default::default() }),
             ..Default::default()
         };
-        let window = cx.open_window(options, |window, cx| cx.new(|cx| View::new(page, window, cx)));
+        let window = cx.open_window(options, |window, cx| {
+            cx.new(|cx| {
+                let mut view = View::new(page, window, cx);
+                if let Some(dir) = dev {
+                    view.watch(dir, cx);
+                }
+                view
+            })
+        });
         window.detach_and_log_err(cx);
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         cx.activate(true);
@@ -274,6 +313,25 @@ struct View {
     wake: Option<(Instant, Task<()>)>,
     caches: render::Caches,
     marked: Option<std::ops::Range<usize>>,
+    dev: Option<Dev>,
+}
+
+struct Dev {
+    dir: PathBuf,
+    inspecting: bool,
+    hovered: Option<blitz_dom::NodeId>,
+}
+
+fn selector(doc: &blitz_dom::BaseDocument, id: blitz_dom::NodeId) -> String {
+    let Some(el) = doc.get_node(id).and_then(|n| n.element_data()) else { return "#text".into() };
+    let mut s = el.name.local.to_string();
+    if let Some(id) = el.attr(blitz_dom::local_name!("id")) {
+        s += &format!("#{id}");
+    }
+    for class in el.attr(blitz_dom::local_name!("class")).unwrap_or("").split_whitespace() {
+        s += &format!(".{class}");
+    }
+    s
 }
 
 fn mods(m: &Modifiers) -> keyboard_types::Modifiers {
@@ -347,7 +405,66 @@ impl View {
     fn new(page: Page, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        View { page, focus, reported: 0, wake: None, caches: Default::default(), marked: None }
+        View { page, focus, reported: 0, wake: None, caches: Default::default(), marked: None, dev: None }
+    }
+
+    fn watch(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
+        let mut seen = newest_change(&dir);
+        self.dev = Some(Dev { dir: dir.clone(), inspecting: false, hovered: None });
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(Duration::from_millis(250)).await;
+            let now = newest_change(&dir);
+            if now == seen {
+                continue;
+            }
+            seen = now;
+            if this.update(cx, |view, cx| view.reload(cx)).is_err() {
+                break;
+            }
+        })
+        .detach();
+    }
+
+    fn reload(&mut self, cx: &mut Context<Self>) {
+        let Some(dev) = &mut self.dev else { return };
+        match load_dir(&dev.dir) {
+            Ok(page) => {
+                self.page = page;
+                self.reported = 0;
+                self.wake = None;
+                self.marked = None;
+                self.caches = Default::default();
+                dev.hovered = None;
+                eprintln!("[hui] reloaded");
+            }
+            Err(e) => eprintln!("[hui] reload failed: {e}"),
+        }
+        cx.notify();
+    }
+
+    fn inspector(&self) -> Option<Div> {
+        let node = self.dev.as_ref().filter(|d| d.inspecting)?.hovered?;
+        let doc = self.page.doc.borrow();
+        let r = doc.get_client_bounding_rect(node)?;
+        let label = format!("{}  {}×{}", selector(&doc, node), r.width.round(), r.height.round());
+        let (x, y, w, h) = (r.x as f32, r.y as f32, r.width as f32, r.height as f32);
+        let label_top = if y >= 20.0 { y - 20.0 } else { y + h };
+        Some(
+            div()
+                .absolute()
+                .size_full()
+                .child(div().absolute().left(px(x)).top(px(y)).w(px(w)).h(px(h)).bg(hsla(0.58, 0.9, 0.6, 0.25)).border_1().border_color(hsla(0.58, 0.9, 0.5, 1.0)))
+                .child(div().absolute().left(px(x.max(0.0))).top(px(label_top)).px_1().bg(rgb(0x1e293b)).text_color(rgb(0xffffff)).text_xs().child(label)),
+        )
+    }
+
+    fn print_element(&self, node: blitz_dom::NodeId) {
+        let doc = self.page.doc.borrow();
+        let r = doc.get_client_bounding_rect(node);
+        eprintln!("[hui] {}  {:?}", selector(&doc, node), r.map(|r| (r.x, r.y, r.width, r.height)));
+        for prop in ["display", "position", "margin", "padding", "font-size", "color", "background-color"] {
+            eprintln!("        {prop}: {}", doc.resolved_style_value(node, prop));
+        }
     }
 
     fn editing_text(&self) -> bool {
@@ -521,6 +638,9 @@ impl Render for View {
             eprintln!("{e}");
         }
         self.reported = self.page.errors.len();
+        if let Some(title) = self.dev.as_ref().and(self.page.title.as_ref()) {
+            window.set_window_title(title);
+        }
 
         let doc = self.page.doc.borrow();
         let mut boxes = vec![];
@@ -536,6 +656,7 @@ impl Render for View {
 
         let errors = self.page.errors.clone();
         let popup = self.select_popup(cx);
+        let inspector = self.inspector();
         let ime = self.editing_text().then(|| {
             let (focus, entity) = (self.focus.clone(), cx.entity());
             canvas(|_, _, _| (), move |bounds, _, window, cx| {
@@ -554,6 +675,7 @@ impl Render for View {
             .children(boxes)
             .children(ime)
             .children(popup)
+            .children(inspector)
             .when(!errors.is_empty(), |d| {
                 d.child(
                     div()
@@ -569,11 +691,20 @@ impl Render for View {
                 )
             })
             .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
+                if let Some(dev) = this.dev.as_mut().filter(|d| d.inspecting) {
+                    dev.hovered = this.page.doc.borrow().element_from_point(f32::from(e.position.x), f32::from(e.position.y));
+                    cx.notify();
+                    return;
+                }
                 let pressed = e.pressed_button.is_some();
                 this.send(UiEvent::PointerMove(pointer(e.position, e.pressed_button, pressed, &e.modifiers)), cx);
             }))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, e: &MouseDownEvent, window, cx| {
                 window.focus(&this.focus, cx);
+                if let Some(node) = this.dev.as_ref().filter(|d| d.inspecting).and_then(|d| d.hovered) {
+                    this.print_element(node);
+                    return;
+                }
                 if this.page.open_select.take().is_some() {
                     cx.notify();
                     return;
@@ -605,6 +736,12 @@ impl Render for View {
             }))
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
                 let k = &e.keystroke;
+                if k.key == "f12" && let Some(dev) = &mut this.dev {
+                    dev.inspecting = !dev.inspecting;
+                    dev.hovered = None;
+                    cx.notify();
+                    return;
+                }
                 if k.key == "escape" && this.page.open_select.take().is_some() {
                     cx.notify();
                     return;
@@ -618,5 +755,29 @@ impl Render for View {
             .on_key_up(cx.listener(|this, e: &KeyUpEvent, _, cx| {
                 this.send(UiEvent::KeyUp(key_event(&e.keystroke, KeyState::Released)), cx);
             }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn dev_notices_edited_added_and_removed_files_but_not_hidden_ones() {
+        let dir = std::env::temp_dir().join(format!("hui-watch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("css")).unwrap();
+        std::fs::create_dir_all(dir.join(".git")).unwrap();
+        std::fs::write(dir.join("css/app.css"), "a{}").unwrap();
+        let mut seen = super::newest_change(&dir);
+        let mut changed = |step: &dyn Fn()| {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            step();
+            let now = super::newest_change(&dir);
+            std::mem::replace(&mut seen, now) != now
+        };
+        assert!(changed(&|| std::fs::write(dir.join("css/app.css"), "b{}").unwrap()));
+        assert!(changed(&|| std::fs::write(dir.join("new.js"), "").unwrap()));
+        assert!(changed(&|| std::fs::remove_file(dir.join("new.js")).unwrap()));
+        assert!(!changed(&|| std::fs::write(dir.join(".git/HEAD"), "x").unwrap()));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

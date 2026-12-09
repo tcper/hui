@@ -36,6 +36,14 @@ thread_local! {
     // Points at the document while blitz's EventDriver holds it mutably, so JS listeners
     // called from inside event dispatch can still read and change the DOM.
     static DISPATCH_DOC: Cell<*mut BaseDocument> = const { Cell::new(ptr::null_mut()) };
+    // The time, in seconds, that CSS transitions and animations are sampled at. It moves
+    // only when the page resolves a frame, so layout reads from JS see that frame's values.
+    static ANIM_TIME: Cell<f64> = const { Cell::new(0.0) };
+}
+
+fn clock() -> f64 {
+    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_secs_f64()
 }
 
 pub type SharedDoc = Rc<RefCell<HtmlDocument>>;
@@ -209,14 +217,14 @@ fn bind<'js>(ctx: &Ctx<'js>, doc: &SharedDoc, open_select: &Rc<Cell<Option<NodeI
         if !exists(d, id) {
             return String::new();
         }
-        d.resolve(0.0);
+        d.resolve(ANIM_TIME.get());
         d.resolved_style_value(nid(id), &prop)
     });
     native!("rect", |d, id: f64| {
         d.handle_messages();
-        d.resolve(0.0);
+        d.resolve(ANIM_TIME.get());
         d.get_client_bounding_rect(nid(id))
-        .map(|r| vec![r.x as f64, r.y as f64, r.width as f64, r.height as f64])
+        .map(|r| vec![r.x, r.y, r.width, r.height])
         .unwrap_or_else(|| vec![0.0; 4])
     });
     native!("value", |d, id: f64| {
@@ -595,8 +603,8 @@ impl Page {
     /// When the page next needs to run without user input, if ever.
     pub fn next_wake(&self) -> Option<Instant> {
         let timer = self.timers.borrow().iter().map(|t| t.due).min();
-        let net = (self.fetches.get() > 0).then(|| Instant::now() + Duration::from_millis(16));
-        timer.into_iter().chain(net).min()
+        let frame = (self.fetches.get() > 0 || self.doc.borrow().is_animating()).then(|| Instant::now() + Duration::from_millis(16));
+        timer.into_iter().chain(frame).min()
     }
 
     /// Runs due timers and delivers finished network requests.
@@ -651,9 +659,14 @@ impl Page {
     }
 
     pub fn resolve(&mut self) {
+        self.resolve_at(clock());
+    }
+
+    fn resolve_at(&mut self, seconds: f64) {
+        ANIM_TIME.set(seconds);
         let mut doc = self.doc.borrow_mut();
         doc.handle_messages();
-        doc.resolve(0.0);
+        doc.resolve(seconds);
     }
 
     pub fn handle(&mut self, event: UiEvent) {
@@ -936,6 +949,32 @@ mod tests {
         assert_eq!(boxed, 60.0);
         wheel(&mut page, 50.0, 300.0, -250.0);
         assert_eq!(page.doc.borrow().viewport_scroll().y, 250.0);
+    }
+
+    #[test]
+    fn css_transitions_and_keyframe_animations_follow_the_clock() {
+        let html = r#"<style>
+            div { height: 10px; }
+            #t { width: 100px; transition: width 1s linear; }
+            .go #t { width: 300px; }
+            @keyframes grow { from { width: 0px } to { width: 400px } }
+            .go #a { animation: grow 2s linear forwards; }
+            </style><div id="t"></div><div id="a"></div>"#;
+        let mut page = Page::load(html, Files::Embedded(vec![]), "test").unwrap();
+        let width = |page: &Page, id: &str| {
+            let d = page.doc.borrow();
+            d.get_node(d.get_element_by_id(id).unwrap()).unwrap().final_layout().size.width
+        };
+        page.resolve_at(10.0);
+        page.eval("test", "document.body.className = 'go'");
+        page.resolve_at(10.0);
+        assert_eq!(width(&page, "t"), 100.0);
+        assert!(page.next_wake().is_some(), "an animating page asks for frames");
+        page.resolve_at(10.5);
+        assert_eq!((width(&page, "t"), width(&page, "a")), (200.0, 100.0));
+        assert_eq!(js(&page, "document.getElementById('t').getBoundingClientRect().width"), "200");
+        page.resolve_at(13.0);
+        assert_eq!((width(&page, "t"), width(&page, "a")), (300.0, 400.0));
     }
 
     fn js(page: &Page, expr: &str) -> String {

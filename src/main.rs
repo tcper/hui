@@ -24,10 +24,12 @@ fn main() {
                 }
             }
         }
+        ["dev"] => hui::dev("."),
+        ["dev", dir] => hui::dev(dir),
         ["run"] => hui::run("."),
         ["run", dir] => hui::run(dir),
         _ => {
-            eprintln!("usage:\n  hui create <name>\n  hui run [dir]\n  hui shot <dir|file.html> <out.png> [WIDTHxHEIGHT]   (with --features screenshot)");
+            eprintln!("usage:\n  hui create <name>\n  hui run [dir]\n  hui dev [dir]                                      (reloads on change, F12 inspects)\n  hui shot <dir|file.html> <out.png> [WIDTHxHEIGHT]   (with --features screenshot)");
             exit(2);
         }
     }

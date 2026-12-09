@@ -183,7 +183,28 @@ The original plan for this phase:
 
 Exit: every TodoMVC passes its full scripted test, and a login form example works.
 
-## Phase 5: polish
+## Phase 5: polish — done
+
+Result: CSS transitions and `@keyframes` animations run, and `hui dev` reloads the app when
+a file changes and has an element inspector.
+
+How it was built:
+
+- Blitz runs transitions and animations through Stylo, given the current time. hui passed
+  `0.0`, so nothing moved. Each frame now resolves at the real clock, and the window asks
+  for frames (about 60 a second) while Blitz reports that something is animating. Layout
+  reads from JS (`getBoundingClientRect`, `getComputedStyle`) see the current frame's values.
+- `hui dev [dir]` checks the folder for changes four times a second (no file-watcher
+  dependency) and loads the page again, with fresh JS state. A broken page keeps the old
+  one running and prints the error.
+- The console panel is the existing red error bar; `console.log` goes to the terminal.
+- F12 in `hui dev` toggles the inspector: the element under the mouse is outlined with its
+  selector and size, and a click prints its box and main computed styles to the terminal.
+
+Not done: `transitionend` and `animationend` events, and a tree view in the inspector.
+Transforms are animated by Stylo but not drawn yet (phase 2 gap).
+
+The original plan for this phase:
 
 - CSS transitions and animations.
 - `hui dev` with hot reload, a console panel and an element inspector.
