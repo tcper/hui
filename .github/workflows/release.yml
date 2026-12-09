@@ -2,8 +2,9 @@ name: Release
 
 # Builds the `hui` CLI for macOS and attaches it to the GitHub Release of a version tag.
 # A tag push builds that tag. A push to main builds the tag of the version in Cargo.toml
-# if that tag exists, has no release files yet, and is not on the pushed commit itself
-# (that commit's own tag push builds it), so a release is never missed or built twice.
+# if that tag exists, has no release files yet, is not on the pushed commit itself (that
+# commit's own tag push builds it), and no run for the tag is still going, so a release is
+# never missed or built twice.
 on:
   push:
     branches: [main]
