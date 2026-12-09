@@ -43,11 +43,15 @@ hui is not a browser. It is for desktop apps that you want to write with HTML, C
 
 ## Quick start
 
-Install the CLI (needs a [Rust toolchain](https://rustup.rs)):
+**Download it** (macOS, no Rust needed). Get the archive for your Mac from the [latest release](https://github.com/tcper/hui/releases/latest): `aarch64` for Apple silicon, `x86_64` for Intel. It has the `hui` binary and the examples:
 
 ```sh
-cargo install hui-rs
+tar xzf hui-rs-*.tar.gz && cd hui-rs-*/
+xattr -d com.apple.quarantine hui   # the binary is not signed, so macOS blocks it until you do this
+./hui run examples/showcase
 ```
+
+**Or install it with Cargo.** `cargo binstall hui-rs` downloads the same binary. `cargo install hui-rs` compiles it, which takes a few minutes and needs a [Rust toolchain](https://rustup.rs).
 
 hui is published on crates.io as [`hui-rs`](https://crates.io/crates/hui-rs), because `hui` was taken. The command it installs is `hui`.
 
@@ -71,6 +75,17 @@ hui run examples/frameworks/vue      # ... in Vue 3
 hui run examples/frameworks/preact   # ... in Preact
 hui run examples/showcase            # grid, flex, custom properties, calc()
 ```
+
+### What the examples look like
+
+Each image is a real `hui` window, rendered offscreen with `hui shot`.
+
+| `examples/showcase` | `examples/login` |
+|---|---|
+| <img src="https://raw.githubusercontent.com/tcper/hui/main/docs/showcase.png" alt="The showcase example: a header with links, a three-column grid of cards with styled text, a red and black list, a wide card with an orange circle, and primary and secondary buttons" width="420"> | <img src="https://raw.githubusercontent.com/tcper/hui/main/docs/login.png" alt="The login example: email, masked password, role select, plan radios, a remember-me checkbox, a bio and an experience slider" width="300"> |
+| Grid, flex, custom properties, `calc()`, lists and buttons. | Every common form control, with validation and `FormData`. |
+
+The todo example is the image at the top. `examples/frameworks` has the same todo app in React, Vue and Preact.
 
 ## Hello, hui
 
@@ -167,8 +182,6 @@ main.js ──▶ QuickJS ◀──── capture / target / bubble ── Blitz
 - **Forms:** text, password, select (with a popup list), radio, checkbox, textarea, range and file inputs (with the system file picker), labels, Tab focus, `submit` and `reset` with `required` checks, `FormData`, and IME text input.
 - **Frameworks:** Preact, Vue 3 and React 18 browser builds, tested by typing and clicking through each example.
 
-<img src="https://raw.githubusercontent.com/tcper/hui/main/docs/login.png" alt="The login example: email, masked password, role select, plan radios, a checked remember-me box with green label, a two-line bio and an experience slider" width="450">
-
 The full list is in the [API docs](https://tcper.github.io/hui/api/hui/). What comes next is in the [roadmap](ROADMAP.md).
 
 ## Project layout
@@ -211,6 +224,10 @@ hui is an early experiment. Until 1.0, minor versions may break the API.
 Issues and pull requests are welcome.
 
 ## Changelog
+
+### Unreleased
+
+- Prebuilt `hui` binaries for macOS (Apple silicon and Intel) on each GitHub Release, with the examples. `cargo binstall hui-rs` uses them.
 
 ### 0.4.0
 

@@ -1,0 +1,104 @@
+name: Release
+
+# Builds the `hui` CLI for macOS and attaches it to the GitHub Release of a version tag.
+# A tag push builds that tag. A push to main builds the tag of the version in Cargo.toml
+# if that tag exists and has no release files yet, so a release is never missed.
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.pick.outputs.tag }}
+      build: ${{ steps.pick.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then
+            tag="${GITHUB_REF_NAME}"
+          else
+            tag="v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          assets=$(gh release view "$tag" --json assets -q '.assets | length' 2>/dev/null || echo 0)
+          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null && [ "$assets" = 0 ]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: check
+    if: needs.check.outputs.build == 'true'
+    runs-on: macos-14
+    strategy:
+      matrix:
+        target: [aarch64-apple-darwin, x86_64-apple-darwin]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.check.outputs.tag }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - run: cargo build --release --locked --target ${{ matrix.target }}
+      # The archive and folder names follow cargo-binstall's defaults, so
+      # `cargo binstall hui-rs` downloads this instead of compiling.
+      - run: |
+          name="hui-rs-${{ matrix.target }}-${{ needs.check.outputs.tag }}"
+          mkdir "$name"
+          cp target/${{ matrix.target }}/release/hui README.md LICENSE "$name/"
+          cp -R examples "$name/examples"
+          tar czf "$name.tar.gz" "$name"
+          shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: hui-rs-*.tar.gz*
+
+  publish:
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.check.outputs.tag }}
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check.outputs.tag }}
+        run: |
+          awk -v v="### ${TAG#v}" '$0 == v { on = 1; next } on && /^### / { exit } on' README.md > notes.md
+          cat >> notes.md <<'EOF'
+
+          ## Install
+
+          Download the archive for your Mac (`aarch64` for Apple silicon, `x86_64` for Intel), then:
+
+          ```sh
+          tar xzf hui-rs-*.tar.gz && cd hui-rs-*/
+          xattr -d com.apple.quarantine hui   # the binary is not signed
+          ./hui run examples/todo
+          ```
+
+          Or `cargo binstall hui-rs`, or build it with `cargo install hui-rs`.
+          EOF
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "$TAG" --notes-file notes.md --verify-tag
+          gh release upload "$TAG" hui-rs-*.tar.gz hui-rs-*.tar.gz.sha256 --clobber

@@ -48,6 +48,9 @@
 
   .shot { margin: 44px auto 0; max-width: 570px; border-radius: 14px; overflow: hidden; border: 1px solid var(--line); box-shadow: 0 24px 60px -24px rgba(20, 30, 60, 0.35); }
   .shot img { display: block; width: 100%; height: auto; }
+  .gallery { display: grid; grid-template-columns: 3fr 2fr; gap: 20px; align-items: start; }
+  .gallery img { width: 100%; height: auto; border-radius: 12px; border: 1px solid var(--line); }
+  @media (max-width: 640px) { .gallery { grid-template-columns: 1fr; } }
 
   section { padding: 64px 0 8px; }
   h2 { font-size: 30px; letter-spacing: -0.02em; margin: 0 0 8px; }
@@ -115,11 +118,21 @@
 
   <section id="quick-start">
     <h2>Quick start</h2>
-    <p class="lead">Install the CLI, create a project, and run it. You need a <a href="https://rustup.rs">Rust toolchain</a>.</p>
-    <div class="file"><div class="name">terminal</div><pre>cargo install hui-rs
-hui create myapp
-cd myapp
-hui run</pre></div>
+    <p class="lead">Download <code>hui</code> for your Mac from the <a href="https://github.com/tcper/hui/releases/latest">latest release</a> (<code>aarch64</code> for Apple silicon, <code>x86_64</code> for Intel). No Rust needed. The archive includes the examples.</p>
+    <div class="file"><div class="name">terminal</div><pre>tar xzf hui-rs-*.tar.gz &amp;&amp; cd hui-rs-*/
+xattr -d com.apple.quarantine hui   # not signed yet
+./hui run examples/showcase
+./hui create myapp &amp;&amp; ./hui run myapp</pre></div>
+    <p class="lead">Or <code>cargo binstall hui-rs</code> for the same binary, or <code>cargo install hui-rs</code> to compile it with a <a href="https://rustup.rs">Rust toolchain</a>.</p>
+  </section>
+
+  <section>
+    <h2>What it draws</h2>
+    <p class="lead">Real <code>hui</code> windows, rendered offscreen with <code>hui shot</code>: <code>examples/showcase</code> and <code>examples/login</code>.</p>
+    <div class="gallery">
+      <img src="showcase.png" alt="The showcase example: a header with links, a three-column grid of cards with styled text, a list, a wide card with an orange circle, and two buttons" width="1520" height="1120">
+      <img src="login.png" alt="The login example: email, masked password, role select, plan radios, a remember-me checkbox, a bio and an experience slider" width="634" height="900">
+    </div>
   </section>
 
   <section>
