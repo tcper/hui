@@ -42,6 +42,8 @@ thread_local! {
     // The time, in seconds, that CSS transitions and animations are sampled at. It moves
     // only when the page resolves a frame, so layout reads from JS see that frame's values.
     static ANIM_TIME: Cell<f64> = const { Cell::new(0.0) };
+    // Links opened in the system browser, so tests can see them without opening one.
+    static OPENED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
 
 fn clock() -> f64 {
@@ -546,6 +548,13 @@ fn bind_host<'js>(
     let p = path.clone();
     o.set("storageLoad", Function::new(ctx.clone(), move || {
         p.as_ref().and_then(|p| fs::read_to_string(p).ok()).unwrap_or_else(|| "{}".into())
+    })?)?;
+    o.set("openExternal", Function::new(ctx.clone(), |url: String| {
+        let safe = ["http://", "https://", "mailto:"].iter().any(|s| url.starts_with(s));
+        if safe && !cfg!(test) {
+            let _ = std::process::Command::new("open").arg(&url).spawn();
+        }
+        OPENED.with(|o| o.borrow_mut().push(url));
     })?)?;
     o.set("storageSave", Function::new(ctx.clone(), move |json: String| {
         if let Some(p) = &path {
@@ -1235,6 +1244,34 @@ mod tests {
             assert_eq!(text(&page, ".counter").trim(), "Count is 2", "{name}");
             assert!(page.errors.is_empty(), "{name}: {:?}", page.errors);
         }
+    }
+
+    #[test]
+    fn history_routing_links_and_external_urls() {
+        let html = r##"<a id="about" href="/about?tab=2">About</a> <a id="site" href="https://example.com/x">Site</a>
+            <a id="top" href="#top">Top</a> <p id="out"></p>
+            <script>
+              const log = [];
+              const show = () => (document.getElementById("out").textContent = log.join(" "));
+              addEventListener("popstate", () => { log.push("pop:" + location.pathname + location.search); show(); });
+              log.push("start:" + location.pathname); show();
+            </script>"##;
+        let mut page = Page::load(html, Files::Embedded(vec![]), "test").unwrap();
+        click(&mut page, "#about");
+        settle(&mut page);
+        assert_eq!(js(&page, "location.href"), "hui://app/about?tab=2");
+        page.eval("t", "history.pushState({ n: 2 }, '', '/settings'); history.back()");
+        settle(&mut page);
+        assert_eq!(js(&page, "location.pathname + ' ' + JSON.stringify(history.state)"), "/about null");
+        page.eval("t", "history.forward()");
+        settle(&mut page);
+        assert_eq!(js(&page, "location.pathname + ' ' + history.state.n"), "/settings 2");
+        click(&mut page, "#top");
+        settle(&mut page);
+        assert_eq!(js(&page, "location.pathname + location.hash"), "/settings#top");
+        click(&mut page, "#site");
+        assert_eq!(text(&page, "#out"), "start:/ pop:/about?tab=2 pop:/about?tab=2 pop:/settings");
+        assert_eq!(super::OPENED.with(|o| o.borrow().clone()), ["https://example.com/x"]);
     }
 
     fn js(page: &Page, expr: &str) -> String {

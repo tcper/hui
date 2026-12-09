@@ -464,6 +464,11 @@
       ctl.form.reset();
       return flags | 1;
     }
+    const link = target.closest("a[href]");
+    if (link) {
+      navigate(link.getAttribute("href"));
+      return flags | 1;
+    }
     const label = target.closest("label");
     if (label && !ctl) {
       const c = label.control;
@@ -678,7 +683,7 @@
   globalThis.sessionStorage = new Storage(() => ({}), () => {});
   globalThis.Storage = Storage;
 
-  const loc = { path: "/index.html", search: "", hash: "" };
+  const loc = { path: "/", search: "", hash: "" };
   const setHash = (h) => {
     const next = h ? (h.startsWith("#") ? h : "#" + h) : "";
     if (next === loc.hash) return;
@@ -691,7 +696,7 @@
   };
   globalThis.location = {
     get href() { return "hui://app" + loc.path + loc.search + loc.hash; },
-    set href(v) { const i = String(v).indexOf("#"); if (i >= 0) setHash(String(v).slice(i)); },
+    set href(v) { navigate(v); },
     get protocol() { return "hui:"; },
     get host() { return "app"; },
     get hostname() { return "app"; },
@@ -701,8 +706,8 @@
     get search() { return loc.search; },
     get hash() { return loc.hash; },
     set hash(v) { setHash(String(v)); },
-    assign(v) { this.href = v; },
-    replace(v) { this.href = v; },
+    assign(v) { navigate(v); },
+    replace(v) { navigate(v, true); },
     reload() {},
     toString() { return this.href; },
   };
@@ -712,21 +717,45 @@
     loc.search = u.search;
     loc.hash = u.hash;
   };
-  const stack = [{ state: null }];
+  const stack = [{ state: null, url: "hui://app/" }];
   let at = 0;
+  const popstate = () => {
+    const ev = new Event("popstate");
+    ev.state = stack[at].state;
+    setTimeout(() => { globalThis.onpopstate?.(ev); document.dispatchEvent(ev); }, 0);
+  };
+  // A link or a `location` change inside the app updates the history the way a server with
+  // an index.html fallback would, then tells routers with `popstate`. Other schemes open in
+  // the system browser.
+  const navigate = (href, replace = false) => {
+    const u = new URL(String(href), location.href);
+    if (u.protocol !== "hui:") {
+      if (/^(https?|mailto):$/.test(u.protocol)) H.openExternal(u.href);
+      return;
+    }
+    if (u.pathname === loc.path && u.search === loc.search && u.hash !== loc.hash) return setHash(u.hash);
+    replace ? history.replaceState(null, "", u.href) : history.pushState(null, "", u.href);
+    popstate();
+  };
   globalThis.history = {
     get length() { return stack.length; },
     get state() { return stack[at].state; },
-    pushState(state, _t, url) { stack.splice(at + 1); stack.push({ state, url: location.href }); at++; if (url != null) parsePath(url); },
-    replaceState(state, _t, url) { stack[at] = { state, url: location.href }; if (url != null) parsePath(url); },
+    pushState(state, _t, url) {
+      if (url != null) parsePath(url);
+      stack.splice(at + 1);
+      stack.push({ state, url: location.href });
+      at++;
+    },
+    replaceState(state, _t, url) {
+      if (url != null) parsePath(url);
+      stack[at] = { state, url: location.href };
+    },
     go(n) {
       const next = at + (n || 0);
       if (next < 0 || next >= stack.length || next === at) return;
       at = next;
-      if (stack[at].url) parsePath(stack[at].url);
-      const ev = new Event("popstate");
-      ev.state = stack[at].state;
-      setTimeout(() => { globalThis.onpopstate?.(ev); document.dispatchEvent(ev); }, 0);
+      parsePath(stack[at].url);
+      popstate();
     },
     back() { this.go(-1); },
     forward() { this.go(1); },

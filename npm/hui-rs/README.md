@@ -11,7 +11,7 @@ npx hui run dist       # run the last build
 npx hui bundle         # vite build, then a double-clickable <title>.app
 ```
 
-React, Vue, Svelte and plain TypeScript projects from `npm create vite` run unchanged. Use a hash router or a history router; call APIs with absolute URLs.
+React, Vue, Svelte and plain TypeScript projects from `npm create vite` run unchanged. Hash and history routers both work, `http(s)` links open in the system browser, and APIs need absolute URLs.
 
 ## Call Rust from the page
 

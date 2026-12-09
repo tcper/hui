@@ -151,7 +151,7 @@ npx hui run dist       # run the last build
 npx hui bundle         # vite build, then a double-clickable <title>.app
 ```
 
-The official `npm create vite` templates run unchanged; their builds are in [`examples/vite`](examples/vite). Use a hash router, or a history router with `pushState`, and call APIs with absolute URLs. To call Rust from the page, `import { invoke, on } from "hui-rs"` (see below).
+The official `npm create vite` templates run unchanged; their builds are in [`examples/vite`](examples/vite). Hash and history routers both work (React Router's `BrowserRouter` is tested), links to `http(s)` open in the system browser, and APIs need absolute URLs. To call Rust from the page, `import { invoke, on } from "hui-rs"` (see below).
 
 ## Call Rust from JavaScript
 
@@ -268,6 +268,7 @@ Issues and pull requests are welcome.
 ### Unreleased
 
 - `hui bundle <dir>` makes a macOS app (`<title>.app`) from a built front end, with no Rust toolchain needed. Its `localStorage` is kept per bundle identifier (`App::storage_key`).
+- History routing: `location.pathname` starts at `/`, `pushState`/`back`/`forward` restore the right URL, and in-app links navigate with `popstate`, so `BrowserRouter`-style routers work. `http(s)` and `mailto` links open in the system browser.
 - An npm package, `hui-rs`, for front-end projects: `npx hui dev` runs `vite build --watch` with a window that reloads, `import { invoke, on } from "hui-rs"` is typed, and npm installs only the binary for your Mac.
 - The official Vite templates for React, Vue, Svelte and TypeScript run unchanged (`examples/vite`), tested by clicking through each.
 - SVG images are drawn: `<img src="x.svg">`, inline `<svg>`, `data:` SVGs, and sprite icons (`<use href="icons.svg#name">`).
