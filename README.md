@@ -275,7 +275,7 @@ Issues and pull requests are welcome.
 
 ## Changelog
 
-### Unreleased
+### 0.6.0
 
 - `hui bundle <dir>` makes a macOS app (`<title>.app`) from a built front end, with no Rust toolchain needed. Its `localStorage` is kept per bundle identifier (`App::storage_key`).
 - History routing: `location.pathname` starts at `/`, `pushState`/`back`/`forward` restore the right URL, and in-app links navigate with `popstate`, so `BrowserRouter`-style routers work. `http(s)` and `mailto` links open in the system browser.
