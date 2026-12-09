@@ -1067,16 +1067,16 @@ impl Page {
         self.call("__filesChosen", (jid(input), paths, sizes, mtimes));
     }
 
-    /// The user pasted: fires `paste` at the focused element with the clipboard's text and
-    /// images (as MIME type and bytes). Unless a handler cancels it, the text goes into the
-    /// focused text field.
-    pub fn paste(&mut self, text: String, images: Vec<(String, Vec<u8>)>) {
+    /// The user pasted: fires `paste` at the focused element with the clipboard's text, its
+    /// HTML if it has any, and images (as MIME type and bytes). Unless a handler cancels it,
+    /// the text goes into the focused text field.
+    pub fn paste(&mut self, text: String, html: Option<String>, images: Vec<(String, Vec<u8>)>) {
         let into_field = std::mem::take(&mut self.shell.0.lock().unwrap().paste);
         let r = self.js.with(|ctx| {
             let types: Vec<String> = images.iter().map(|(t, _)| t.clone()).collect();
             let datas: rquickjs::Result<Vec<TypedArray<u8>>> = images.into_iter().map(|(_, b)| TypedArray::new(ctx.clone(), b)).collect();
             let f: rquickjs::Result<Function> = ctx.globals().get("__paste");
-            f.and_then(|f| f.call::<_, bool>((text.clone(), types, datas?))).catch(&ctx).map_err(describe)
+            f.and_then(|f| f.call::<_, bool>((text.clone(), html, types, datas?))).catch(&ctx).map_err(describe)
         });
         self.run_jobs();
         match r {
@@ -1753,11 +1753,11 @@ mod tests {
         assert_eq!(page.shell.take_requests().0.as_deref(), Some("hello"));
         assert_eq!(js(&page, "document.getElementById('a').value"), "", "cut removes the selection");
         shortcut(&mut page, "v");
-        page.paste("pasted".into(), vec![]);
+        page.paste("pasted".into(), None, vec![]);
         assert_eq!(js(&page, "document.getElementById('a').value"), "pasted");
         page.eval("focus", "document.getElementById('box').focus();");
         shortcut(&mut page, "v");
-        page.paste("x".into(), vec![("image/png".into(), vec![137, 80, 78, 71])]);
+        page.paste("x".into(), None, vec![("image/png".into(), vec![137, 80, 78, 71])]);
         assert_eq!(js(&page, "document.getElementById('a').value"), "pasted", "a cancelled paste changes nothing");
         assert_eq!(js(&page, "log.join(' | ')"), r#"paste on a "pasted" text/plain  | paste on box "x" text/plain+Files image.png:image/png:4"#);
         assert!(page.errors.is_empty(), "{:?}", page.errors);

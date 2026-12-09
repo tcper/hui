@@ -314,6 +314,86 @@
     return out;
   }
 
+  // Inserts a document (pasted content) at the selection: its first block joins the text
+  // before the caret, its last the text after.
+  function insertDoc(doc, sel, frag) {
+    ({ doc, sel } = deleteRange(doc, sel));
+    const p = sel.focus;
+    const block = doc[p.b];
+    if (frag.length === 1 && (frag[0].type === "paragraph" || frag[0].type === block.type)) return insertContent(doc, sel, frag[0].content);
+    const [l, r] = split(block.content, p.o);
+    const fit = (into, content) => (into.type === "code" ? plain(content) : content);
+    const first = !l.length && block.type === "paragraph" ? frag[0] : { ...block, content: merge([...l, ...fit(block, frag[0].content)]) };
+    const lastFrag = frag[frag.length - 1];
+    const last = { ...lastFrag, content: merge([...lastFrag.content, ...fit(lastFrag, r)]) };
+    const blocks = frag.length === 1 ? [{ ...first, content: merge([...first.content, ...fit(first, r)]) }] : [first, ...frag.slice(1, -1), last];
+    const d = copy(doc);
+    d.splice(p.b, 1, ...blocks);
+    return { doc: d, sel: at({ b: p.b + frag.length - 1, o: blockLen(lastFrag) + (frag.length === 1 ? l.reduce((n, i) => n + len(i), 0) : 0) }) };
+  }
+
+  // Pasted HTML as a document: inline styles, links, lists (nesting as indent), quotes and
+  // code blocks; everything else is plain text. The HTML goes into a detached <template>,
+  // so nothing in it runs or loads.
+  function fromHtml(html) {
+    const template = document.createElement("template");
+    template.innerHTML = html;
+    const blocks = [];
+    let current = null;
+    const open = (type, extra = {}) => {
+      current = { type, content: [], ...extra };
+      blocks.push(current);
+      return current;
+    };
+    const SKIP = /^(script|style|head|title|meta|link|template|noscript)$/;
+    const BLOCK = /^(p|div|h[1-6]|section|article|header|footer|main|aside|nav|tr|table|dl|dt|dd|figure)$/;
+    const walk = (node, st, ctx) => {
+      if (node.nodeType === 3) {
+        const text = ctx.pre ? node.data : node.data.replace(/\s+/g, " ");
+        if (!text || (!ctx.pre && text === " " && !current)) return;
+        (current ?? open(ctx.quote ? "quote" : "paragraph")).content.push({ text, ...styles(st) });
+        return;
+      }
+      if (node.nodeType !== 1) return;
+      const tag = node.localName;
+      if (SKIP.test(tag)) return;
+      if (tag === "br") {
+        (current ?? open(ctx.quote ? "quote" : "paragraph")).content.push({ text: "\n" });
+        return;
+      }
+      if (tag === "pre") {
+        open("code").content.push({ text: node.textContent.replace(/\n$/, "") });
+        current = null;
+        return;
+      }
+      const css = node.getAttribute?.("style") ?? "";
+      const next = { ...st };
+      if (/^(b|strong)$/.test(tag) || /font-weight\s*:\s*(bold|[6-9]00)/.test(css)) next.bold = true;
+      if (/^(i|em)$/.test(tag) || /font-style\s*:\s*italic/.test(css)) next.italic = true;
+      if (/^(s|del|strike)$/.test(tag) || /line-through/.test(css)) next.strike = true;
+      if (tag === "code") next.code = true;
+      if (tag === "a" && node.getAttribute("href")) next.link = node.getAttribute("href");
+      let inner = ctx;
+      if (tag === "ul" || tag === "ol") inner = { ...ctx, list: tag === "ol" ? "number" : "bullet", depth: (ctx.depth ?? -1) + 1 };
+      if (tag === "blockquote") inner = { ...ctx, quote: true };
+      if (tag === "li") open(ctx.list ?? "bullet", { indent: Math.min(4, ctx.depth ?? 0) });
+      else if (BLOCK.test(tag) || tag === "blockquote" || tag === "ul" || tag === "ol") current = null;
+      for (const child of node.childNodes) walk(child, next, inner);
+      if (tag === "li" || BLOCK.test(tag) || tag === "blockquote") current = null;
+    };
+    for (const child of template.content.childNodes) walk(child, {}, {});
+    for (const b of blocks) {
+      if (b.type === "code") continue;
+      b.content = merge(b.content);
+      const first = b.content[0], last = b.content[b.content.length - 1];
+      if (first && !isChip(first)) b.content[0] = { ...first, text: first.text.replace(/^ /, "") };
+      if (last && !isChip(last)) b.content[b.content.length - 1] = { ...b.content[b.content.length - 1], text: b.content[b.content.length - 1].text.replace(/ $/, "") };
+      b.content = merge(b.content);
+    }
+    const doc = normalize(blocks.filter((b) => b.type === "code" || b.content.length));
+    return doc;
+  }
+
   const textOf = (doc) => doc.map((b) => b.content.map((i) => (isChip(i) ? i.chip.label : i.text)).join("")).join("\n");
 
   // Slack's mrkdwn: *bold*, _italic_, ~strike~, `code`, <url|text>, quotes, lists, code blocks.
@@ -395,6 +475,7 @@
     return el;
   }
 
+  let lastCopy = null;
   const isOverlay = (el) => el.classList.contains("hc-caret") || el.classList.contains("hc-selection");
 
   class Composer extends globalThis.Element {
@@ -628,6 +709,38 @@
 
     insertChip(chip) { this.__change(insertChip(this.__doc, this.__sel, chip)); }
 
+    // Copy and cut put markdown text on the clipboard and keep the rich fragment here, so
+    // pasting that text back into a composer keeps its formatting.
+    __copy(cut) {
+      if (collapsed(this.__sel)) return;
+      const frag = fragment(this.__doc, this.__sel);
+      lastCopy = { text: toMarkdown(frag), doc: frag };
+      navigator.clipboard.writeText(lastCopy.text);
+      if (cut) this.__change(deleteRange(this.__doc, this.__sel));
+    }
+
+    __paste(e) {
+      if (e.defaultPrevented || this.disabled) return;
+      e.preventDefault();
+      const data = e.clipboardData;
+      const text = data.getData("text/plain");
+      const html = data.getData("text/html");
+      const doc = this.__doc, sel = this.__sel;
+      const block = doc[sel.focus.b];
+      if (lastCopy && text === lastCopy.text) return this.__change(insertDoc(doc, sel, lastCopy.doc));
+      if (/^https?:\/\/\S+$/.test(text.trim()) && !collapsed(sel)) return this.__change(setLink(doc, sel, text.trim()));
+      if (html && block.type !== "code") {
+        const frag = fromHtml(html);
+        if (textOf(frag)) return this.__change(insertDoc(doc, sel, frag));
+      }
+      if (!text) return;
+      if (isList(block.type) && text.includes("\n")) {
+        const lines = text.replace(/\r/g, "").split("\n");
+        return this.__change(insertDoc(doc, sel, lines.map((line) => ({ type: block.type, indent: block.indent ?? 0, content: line ? [{ text: line }] : [] }))));
+      }
+      this.__change(insertText(doc, sel, text.replace(/\r\n?/g, "\n")));
+    }
+
     // Commands for the app's toolbar.
     toggle(style) {
       if (!INLINE.includes(style)) return;
@@ -801,6 +914,7 @@
         if (inline) return handled(), this.toggle(inline);
         if (blockType) return handled(), this.setBlock(blockType);
         if (key === "z") return handled(), e.shiftKey ? this.redo() : this.undo();
+        if (key === "c" || key === "x") return handled(), this.__copy(key === "x");
       }
       if (meta && e.key === "a") {
         handled();
@@ -831,6 +945,9 @@
       // After the page's own keydown listeners on the composer, which may take a key first.
       document.addEventListener("keydown", (e) => {
         if (e.target === this) this.__keydown(e);
+      });
+      document.addEventListener("paste", (e) => {
+        if (e.target === this) this.__paste(e);
       });
       this.addEventListener("focus", () => this.__blink());
       this.addEventListener("blur", () => { clearTimeout(this.__blinkTimer); this.__draw(); });
@@ -931,6 +1048,6 @@
     normalize, toValue, blockLen, blockText, stylesAt, typingStyles, textOf, toMarkdown,
     graphemeStart, graphemeEnd, wordStart, wordEnd, order, collapsed, cmp,
     deleteRange, insertText, insertLineBreak, insertChip, deleteBackward, deleteForward,
-    splitBlock, toggleStyle, setLink, setBlock, indent, fragment,
+    splitBlock, toggleStyle, setLink, setBlock, indent, fragment, insertDoc, fromHtml,
   };
 })();

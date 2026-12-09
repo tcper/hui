@@ -886,7 +886,7 @@ impl View {
             ClipboardEntry::Image(img) => Some((img.format.mime_type().to_string(), img.bytes.clone())),
             _ => None,
         });
-        self.page.paste(text, images.collect());
+        self.page.paste(text, pasteboard_html(), images.collect());
         cx.notify();
     }
 
@@ -914,6 +914,13 @@ impl View {
         event.coords = coords;
         event.clone()
     }
+}
+
+/// The clipboard's HTML, which GPUI's clipboard does not carry (it has text and images).
+fn pasteboard_html() -> Option<String> {
+    use objc2_app_kit::{NSPasteboard, NSPasteboardTypeHTML};
+    let html = NSPasteboard::generalPasteboard().stringForType(unsafe { NSPasteboardTypeHTML })?;
+    Some(html.to_string())
 }
 
 fn utf16_to_byte(s: &str, utf16: usize) -> usize {

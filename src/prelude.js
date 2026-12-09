@@ -1280,9 +1280,10 @@
     clearData(format) { format ? this.__data.delete(String(format).toLowerCase()) : this.__data.clear(); }
     setDragImage() {}
   }
-  globalThis.__paste = (text, types, datas) => {
+  globalThis.__paste = (text, html, types, datas) => {
     const clipboardData = new DataTransfer();
     if (text) clipboardData.setData("text/plain", text);
+    if (html) clipboardData.setData("text/html", html);
     clipboardData.files = fileList(datas.map((bytes, i) => new File([bytes], `image.${types[i].split("/")[1]}`, { type: types[i] })));
     const event = new Event("paste", { bubbles: true, cancelable: true });
     event.clipboardData = clipboardData;

@@ -685,3 +685,86 @@ fn arrows_and_backspace_treat_a_chip_as_one_character() {
     named(&mut page, K::Backspace, M::empty());
     assert_eq!(hc(&page, "c.value"), json!([p(json!([{ "text": "ab" }]))]));
 }
+
+fn paste(page: &mut Page, text: &str, html: Option<&str>) {
+    page.paste(text.into(), html.map(Into::into), vec![]);
+    page.resolve();
+}
+
+#[test]
+fn copy_puts_markdown_text_on_the_clipboard_and_pasting_it_keeps_formatting() {
+    let mut page = focused("[{type:'paragraph',content:[{text:'word',bold:true}]},{type:'bullet',indent:0,content:[{text:'item'}]}]", 0, 0);
+    select(&mut page, (0, 0), (1, 4));
+    cmd(&mut page, "c", M::empty());
+    let copied = page.shell.take_requests().0;
+    assert_eq!(copied.as_deref(), Some("*word*\n- item"));
+    page.eval("other", "document.body.append(Object.assign(document.createElement('hui-composer'), { id: 'd' })); window.d = document.getElementById('d'); d.focus();");
+    page.resolve();
+    paste(&mut page, "*word*\n- item", None);
+    assert_eq!(hc(&page, "d.value"), json!([p(json!([{ "text": "word", "bold": true }])), { "type": "bullet", "indent": 0, "content": [{ "text": "item" }] }]));
+    page.eval("back", "c.focus(); c.__select({anchor:{b:0,o:1},focus:{b:0,o:3}});");
+    cmd(&mut page, "x", M::empty());
+    assert_eq!(page.shell.take_requests().0.as_deref(), Some("*or*"));
+    assert_eq!(hc(&page, "c.value[0].content"), json!([{ "text": "wd", "bold": true }]), "cut removes the selection");
+}
+
+#[test]
+fn pasting_html_keeps_styles_links_lists_and_nesting() {
+    let mut page = focused("''", 0, 0);
+    paste(&mut page, "a b c d e", Some(r#"<p>a <b>b</b> <a href="https://x.dev">c</a></p><ul><li>d<ul><li>e</li></ul></li></ul><blockquote>q</blockquote><pre>let x;</pre><p><span style="font-weight:700">g</span><span style="font-style:italic">h</span></p>"#));
+    assert_eq!(
+        hc(&page, "c.value"),
+        json!([
+            p(json!([{ "text": "a " }, { "text": "b", "bold": true }, { "text": " " }, { "text": "c", "link": "https://x.dev" }])),
+            { "type": "bullet", "indent": 0, "content": [{ "text": "d" }] },
+            { "type": "bullet", "indent": 1, "content": [{ "text": "e" }] },
+            { "type": "quote", "content": [{ "text": "q" }] },
+            { "type": "code", "text": "let x;" },
+            p(json!([{ "text": "g", "bold": true }, { "text": "h", "italic": true }])),
+        ])
+    );
+}
+
+#[test]
+fn pasting_plain_text_and_urls() {
+    let mut page = focused("'x'", 0, 1);
+    paste(&mut page, "one\ntwo", None);
+    assert_eq!(hc(&page, "c.value"), json!([p(json!([{ "text": "xone\ntwo" }]))]), "line breaks stay in a paragraph");
+    let mut list = focused("[{type:'bullet',indent:0,content:[]}]", 0, 0);
+    paste(&mut list, "one\ntwo", None);
+    assert_eq!(hc(&list, "c.value.map((b) => b.type + ':' + (b.content[0]?.text ?? ''))"), json!(["bullet:one", "bullet:two"]), "each line an item in a list");
+    let mut link = focused("'see docs'", 0, 4);
+    select(&mut link, (0, 4), (0, 8));
+    paste(&mut link, "https://x.dev", None);
+    assert_eq!(hc(&link, "c.value[0].content"), json!([{ "text": "see " }, { "text": "docs", "link": "https://x.dev" }]));
+}
+
+#[test]
+fn a_cancelled_paste_inserts_nothing_and_files_reach_the_app() {
+    let mut page = focused("''", 0, 0);
+    page.eval("listen", "window.files = 0; c.addEventListener('paste', (e) => { files += e.clipboardData.files.length; if (e.clipboardData.getData('text') === 'no') e.preventDefault(); });");
+    paste(&mut page, "no", None);
+    assert_eq!(hc(&page, "c.text"), json!(""));
+    page.paste("yes".into(), None, vec![("image/png".into(), vec![1, 2, 3])]);
+    assert_eq!(hc(&page, "[c.text, files]"), json!(["yes", 1]));
+}
+
+#[test]
+fn pasting_hostile_html_runs_nothing() {
+    let mut page = focused("''", 0, 0);
+    paste(&mut page, "x", Some(r#"<script>window.ran = 1</script><img src="x" onerror="window.ran = 2"><style>* { color: rgb(255, 0, 0) !important }</style>x"#));
+    page.settle(3);
+    assert_eq!(hc(&page, "[typeof window.ran, c.text, getComputedStyle(document.body).color]"), json!(["undefined", "x", "rgb(0, 0, 0)"]));
+}
+
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+#[test]
+fn pasting_huge_text_is_quick() {
+    let mut page = focused("''", 0, 0);
+    let text = (0..5000).map(|i| format!("line {i}")).collect::<Vec<_>>().join("\n");
+    let start = std::time::Instant::now();
+    paste(&mut page, &text, None);
+    let took = start.elapsed();
+    assert_eq!(hc(&page, "c.text.split('\\n').length"), json!(5000));
+    assert!(took.as_millis() < 1000, "{took:?}");
+}
