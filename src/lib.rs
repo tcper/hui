@@ -847,7 +847,7 @@ impl Render for View {
         let doc = self.page.doc.borrow();
         let mut boxes = vec![];
         let scroll = doc.viewport_scroll();
-        render::Painter { doc: &doc, caches: &mut self.caches }.paint(
+        render::Painter { doc: &doc, caches: &mut self.caches, files: &self.page.files }.paint(
             doc.root_element().id,
             -scroll.x as f32,
             -scroll.y as f32,

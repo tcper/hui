@@ -252,6 +252,13 @@ Issues and pull requests are welcome.
 
 ## Changelog
 
+### Unreleased
+
+- The official Vite templates for React, Vue, Svelte and TypeScript run unchanged (`examples/vite`), tested by clicking through each.
+- SVG images are drawn: `<img src="x.svg">`, inline `<svg>`, `data:` SVGs, and sprite icons (`<use href="icons.svg#name">`).
+- `letter-spacing`, CSS border triangles, and `ui-monospace`/`monospace` drawn in Menlo as Chrome does on macOS.
+- `DocumentFragment` is a real node, with `template.content`, `document.importNode` and `CSS.escape` (Svelte 5 needs them).
+
 ### 0.5.0
 
 - Call Rust from JavaScript: `App::command` and `hui.invoke`, and events back with `App::emitter` and `hui.on`. `App::dir` and `App::dev` build folder apps the same way. See `examples/native`.

@@ -11,7 +11,8 @@
       w = t === 1 ? new Element(id) : t === 3 ? new Text(id) : t === 9 ? document : new Comment(id);
       if (t === 1) {
         const tag = D.tag(id);
-        if (tag === "select") Object.setPrototypeOf(w, selectProto);
+        if (tag === "hui-fragment") Object.setPrototypeOf(w, DocumentFragment.prototype);
+        else if (tag === "select") Object.setPrototypeOf(w, selectProto);
         else if (tag === "option") Object.setPrototypeOf(w, optionProto);
       }
       wrappers.set(id, w);
@@ -59,8 +60,8 @@
     }
     appendChild(child) { return this.insertBefore(child, null); }
     insertBefore(child, ref) {
-      if (child instanceof DocumentFragment) {
-        for (const c of child.__take()) this.insertBefore(c, ref);
+      if (child.nodeType === 11) {
+        for (const c of child.childNodes) this.insertBefore(c, ref);
         return child;
       }
       D.insert(this.__id, child.__id, ref ? ref.__id : -1);
@@ -286,6 +287,15 @@
     focus() { D.focus(this.__id); }
     blur() { if (D.focused() === this.__id) D.blur(); }
     click() { activate(pathOf(this), new Event("click", { bubbles: true, cancelable: true })); }
+    get content() {
+      if (this.localName !== "template") return undefined;
+      const fragment = (this.__content ??= document.createDocumentFragment());
+      if (this.firstChild) {
+        while (fragment.firstChild) fragment.firstChild.remove();
+        fragment.append(...this.childNodes);
+      }
+      return fragment;
+    }
     insertAdjacentHTML(where, html) {
       const tmp = document.createElement("div");
       tmp.innerHTML = html;
@@ -320,15 +330,20 @@
   const VOID = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"]);
   const escape = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-  class DocumentFragment {
-    constructor() { this.__nodes = []; }
-    appendChild(n) { this.__nodes.push(n); return n; }
-    append(...ns) { for (const n of ns) this.appendChild(typeof n === "string" ? document.createTextNode(n) : n); }
-    get childNodes() { return this.__nodes.slice(); }
-    get children() { return this.__nodes.filter((n) => n.nodeType === 1); }
-    get firstChild() { return this.__nodes[0] ?? null; }
-    querySelector(sel) { for (const n of this.children) { if (n.matches(sel)) return n; const f = n.querySelector(sel); if (f) return f; } return null; }
-    __take() { const ns = this.__nodes; this.__nodes = []; return ns; }
+  // A fragment is a detached <hui-fragment> element, so cloning, sibling walks and queries
+  // work natively; inserting one moves its children instead.
+  class DocumentFragment extends Node {
+    constructor(id) {
+      super(id ?? D.create("hui-fragment"));
+      wrappers.set(this.__id, this);
+    }
+    get nodeType() { return 11; }
+    get nodeName() { return "#document-fragment"; }
+    get children() { return this.childNodes.filter((n) => n.nodeType === 1); }
+    get firstElementChild() { return this.children[0] ?? null; }
+    getElementById(id) { return this.querySelector(`#${CSS.escape(id)}`); }
+    querySelector(sel) { return wrap(D.qs(this.__id, sel)); }
+    querySelectorAll(sel) { return D.qsa(this.__id, sel).map(wrap); }
   }
 
   class Event {
@@ -575,6 +590,8 @@
   const optionProto = Object.create(Element.prototype, optionProps);
 
   class Document extends Node {
+    importNode(node, deep = false) { return node.cloneNode(deep); }
+    adoptNode(node) { node.remove?.(); return node; }
     get documentElement() { return this.querySelector("html"); }
     get body() { return this.querySelector("body"); }
     get head() { return this.querySelector("head"); }
@@ -969,6 +986,10 @@
     fireOn(input, "change");
   };
   Object.assign(globalThis, { Blob, File });
+  globalThis.CSS = {
+    escape: (s) => String(s).replace(/^\d|[^\w-]/gu, (c) => (/\d/.test(c) ? `\\3${c} ` : `\\${c}`)),
+    supports: () => false,
+  };
   globalThis.structuredClone ??= (v) => (v === undefined ? v : JSON.parse(JSON.stringify(v)));
 
   globalThis.navigator = { userAgent: "hui", language: "en-US", languages: ["en-US"], platform: "", onLine: true, hardwareConcurrency: 4, clipboard: { writeText: async () => {}, readText: async () => "" } };

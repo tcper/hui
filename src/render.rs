@@ -1,4 +1,4 @@
-use blitz_dom::node::{ImageData, ListItemLayoutPosition, Marker, RasterImageData};
+use blitz_dom::node::{ImageData, ListItemLayoutPosition, Marker, RasterImageData, SvgImageData};
 use blitz_dom::{BaseDocument, CopyStyleGetters, Node, NodeId};
 use gpui::{prelude::FluentBuilder, *};
 use parley::PositionedLayoutItem;
@@ -258,6 +258,28 @@ fn clips(st: &ComputedValues) -> bool {
 pub struct Caches {
     images: HashMap<u64, Arc<RenderImage>>,
     fonts: HashMap<(u64, u32), SharedString>,
+    sprites: HashMap<String, String>,
+}
+
+/// The value of attribute `name` in a start tag such as `<use href="a.svg#b">`.
+fn tag_attr<'t>(tag: &'t str, name: &str) -> Option<&'t str> {
+    let start = tag.find(&format!(" {name}=\""))? + name.len() + 3;
+    tag[start..].split('"').next()
+}
+
+fn rasterize(tree: &resvg::usvg::Tree, transform: resvg::tiny_skia::Transform, pw: u32, ph: u32) -> Option<Arc<RenderImage>> {
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(pw.max(1), ph.max(1))?;
+    resvg::render(tree, transform, &mut pixmap.as_mut());
+    let bgra: Vec<u8> = pixmap
+        .pixels()
+        .iter()
+        .flat_map(|p| {
+            let c = p.demultiply();
+            [c.blue(), c.green(), c.red(), c.alpha()]
+        })
+        .collect();
+    let buffer = image::RgbaImage::from_raw(pixmap.width(), pixmap.height(), bgra)?;
+    Some(Arc::new(RenderImage::new(vec![image::Frame::new(buffer)])))
 }
 
 /// The options of a `<select>`: (index, label, selected), in document order.
@@ -281,6 +303,7 @@ pub fn select_options(doc: &BaseDocument, select: NodeId) -> Vec<(usize, String,
 pub struct Painter<'a> {
     pub doc: &'a BaseDocument,
     pub caches: &'a mut Caches,
+    pub files: &'a crate::files::Files,
 }
 
 impl Painter<'_> {
@@ -301,6 +324,105 @@ impl Painter<'_> {
         let img = Arc::new(RenderImage::new(vec![image::Frame::new(buffer)]));
         self.caches.images.insert(key, img.clone());
         Some(img)
+    }
+
+    /// An SVG rasterized for a `w` x `h` CSS px box at the screen's scale.
+    fn svg(&mut self, svg: &SvgImageData, w: f32, h: f32) -> Option<Arc<RenderImage>> {
+        let scale = 1.0 / self.k();
+        let (pw, ph) = ((w * scale).ceil() as u32, (h * scale).ceil() as u32);
+        let key = (Arc::as_ptr(&svg.tree) as u64) ^ ((pw as u64) << 32) ^ (ph as u64).rotate_left(48);
+        if let Some(img) = self.caches.images.get(&key) {
+            return Some(img.clone());
+        }
+        let transform = resvg::tiny_skia::Transform::from_scale(scale, scale).pre_concat(svg.viewport_transform(w, h));
+        let img = rasterize(&svg.tree, transform, pw, ph)?;
+        self.caches.images.insert(key, img.clone());
+        Some(img)
+    }
+
+    /// The `<symbol id>` from an SVG file in the app, as a nested `<svg>` that fills its box.
+    fn symbol(&mut self, file: &str, id: &str) -> Option<String> {
+        if !self.caches.sprites.contains_key(file) {
+            let text = self.files.read(file).unwrap_or_default();
+            self.caches.sprites.insert(file.to_string(), text);
+        }
+        let text = &self.caches.sprites[file];
+        let at = text.find(&format!("id=\"{id}\""))?;
+        let start = text[..at].rfind("<symbol")?;
+        let open_end = start + text[start..].find('>')? + 1;
+        let end = open_end + text[open_end..].find("</symbol>")?;
+        let view_box = tag_attr(&text[start..open_end], "viewBox").map(|v| format!(" viewBox=\"{v}\"")).unwrap_or_default();
+        Some(format!("<svg{view_box} width=\"100%\" height=\"100%\">{}</svg>", &text[open_end..end]))
+    }
+
+    /// An inline `<svg>` that uses symbols from another file (`<use href="icons.svg#name">`),
+    /// which the SVG parser cannot load, drawn with those symbols copied in.
+    fn sprite(&mut self, node: &Node, color: Hsla, w: f32, h: f32) -> Option<Arc<RenderImage>> {
+        use std::hash::{Hash, Hasher};
+        let html = node.outer_html();
+        if !html.contains("<use") {
+            return None;
+        }
+        let scale = 1.0 / self.k();
+        let (pw, ph) = ((w * scale).ceil() as u32, (h * scale).ceil() as u32);
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        (&html, pw, ph, format!("{color:?}")).hash(&mut hasher);
+        let key = hasher.finish();
+        if let Some(img) = self.caches.images.get(&key) {
+            return Some(img.clone());
+        }
+        let mut svg = String::new();
+        let mut rest = html.as_str();
+        let mut external = false;
+        while let Some(i) = rest.find("<use") {
+            svg.push_str(&rest[..i]);
+            let end = i + rest[i..].find('>')? + 1;
+            let tag = &rest[i..end];
+            rest = rest[end..].strip_prefix("</use>").unwrap_or(&rest[end..]);
+            let href = tag_attr(tag, "href").or_else(|| tag_attr(tag, "xlink:href"));
+            match href.and_then(|h| h.split_once('#')).filter(|(file, _)| !file.is_empty()) {
+                Some((file, id)) => {
+                    external = true;
+                    svg.push_str(&self.symbol(file, id).unwrap_or_default());
+                }
+                None => {
+                    svg.push_str(tag);
+                    if !tag.ends_with("/>") {
+                        svg.push_str("</use>");
+                    }
+                }
+            }
+        }
+        if !external {
+            return None;
+        }
+        svg.push_str(rest);
+        let c = Rgba::from(color);
+        let hex = format!("#{:02x}{:02x}{:02x}", (c.r * 255.0) as u8, (c.g * 255.0) as u8, (c.b * 255.0) as u8);
+        let mut root = format!("<svg color=\"{hex}\"");
+        if !svg[..svg.find('>')?].contains("xmlns=") {
+            root += " xmlns=\"http://www.w3.org/2000/svg\"";
+        }
+        if tag_attr(&svg[..svg.find('>')?], "viewBox").is_none() {
+            root += &format!(" width=\"{w}\" height=\"{h}\"");
+        }
+        let svg = svg.replacen("<svg", &root, 1);
+        let tree = resvg::usvg::Tree::from_str(&svg, &resvg::usvg::Options::default()).ok()?;
+        let size = tree.size();
+        let fit = (w / size.width()).min(h / size.height());
+        let (dx, dy) = ((w - size.width() * fit) / 2.0, (h - size.height() * fit) / 2.0);
+        let transform = resvg::tiny_skia::Transform::from_row(fit * scale, 0.0, 0.0, fit * scale, dx * scale, dy * scale);
+        let img = rasterize(&tree, transform, pw, ph)?;
+        self.caches.images.insert(key, img.clone());
+        Some(img)
+    }
+
+    fn picture(&mut self, data: &ImageData, w: f32, h: f32) -> Option<Arc<RenderImage>> {
+        match data {
+            ImageData::Raster(raster) => self.image(raster),
+            ImageData::Svg(svg) => self.svg(svg, w, h),
+            _ => None,
+        }
     }
 
     fn font_family(&mut self, font: &parley::FontData) -> Option<SharedString> {
@@ -456,10 +578,9 @@ impl Painter<'_> {
             std::array::from_fn(|i| (border_widths[i] > 0.0).then(|| hsla(side_colors[i].resolve_to_absolute(&current))));
         let used: Vec<Hsla> = colors.iter().flatten().copied().collect();
         let multicolor = used.iter().any(|c| *c != used[0]);
-        let rounded = radii.iter().any(|r| *r > 0.0);
         let elliptical = corners.iter().any(|(a, b)| (a - b).abs() > 0.5);
         let has_images = st.get_background().background_image.0.iter().any(|i| !matches!(i, Image::None));
-        let paths = linear.is_some() || (rounded && multicolor) || (elliptical && !has_images);
+        let paths = linear.is_some() || multicolor || (elliptical && !has_images);
         let shape = |d: Div| {
             d.absolute()
                 .left(px(x))
@@ -561,12 +682,10 @@ impl Painter<'_> {
                     }
                 }
                 Image::Url(_) => {
-                    let Some(ImageData::Raster(data)) =
-                        element.and_then(|e| e.background_images.get(i)?.as_ref()).map(|r| &r.image)
-                    else {
+                    let Some(data) = element.and_then(|e| e.background_images.get(i)?.as_ref()).map(|r| &r.image) else {
                         continue;
                     };
-                    let Some(src) = self.image(data) else { continue };
+                    let Some(src) = self.picture(data, w, h) else { continue };
                     let fit = match st.get_background().background_size.0.get(i).map(|s| format!("{s:?}")) {
                         Some(s) if s.contains("Cover") => ObjectFit::Cover,
                         Some(s) if s.contains("Contain") => ObjectFit::Contain,
@@ -586,30 +705,15 @@ impl Painter<'_> {
         }
 
         if let (false, Some(first)) = (paths, used.first()) {
-            if !multicolor || rounded {
-                out.push(
-                    shape(div())
-                        .border_color(*first)
-                        .border_t(px(l.border.top))
-                        .border_r(px(l.border.right))
-                        .border_b(px(l.border.bottom))
-                        .border_l(px(l.border.left))
-                        .into_any_element(),
-                );
-            } else {
-                let rects = [
-                    (x, y, w, l.border.top),
-                    (x + w - l.border.right, y, l.border.right, h),
-                    (x, y + h - l.border.bottom, w, l.border.bottom),
-                    (x, y, l.border.left, h),
-                ];
-                for ((rx, ry, rw, rh), color) in rects.into_iter().zip(&colors) {
-                    if let Some(color) = color {
-                        let rect = div().absolute().left(px(rx)).top(px(ry)).w(px(rw)).h(px(rh));
-                        out.push(rect.bg(*color).opacity(opacity).into_any_element());
-                    }
-                }
-            }
+            out.push(
+                shape(div())
+                    .border_color(*first)
+                    .border_t(px(l.border.top))
+                    .border_r(px(l.border.right))
+                    .border_b(px(l.border.bottom))
+                    .border_l(px(l.border.left))
+                    .into_any_element(),
+            );
         }
 
         let o = st.get_outline();
@@ -640,9 +744,12 @@ impl Painter<'_> {
         let (cw, ch) = (l.content_box_width(), l.content_box_height());
         let color = styles.map_or(black(), |st| hsla(st.clone_color()));
 
-        if let Some(ImageData::Raster(data)) = element.and_then(|e| e.image_data())
-            && let Some(src) = self.image(data)
-        {
+        let sprite = element.filter(|e| &*e.name.local == "svg").and_then(|_| self.sprite(node, color, cw, ch));
+        let src = match sprite {
+            Some(src) => Some(src),
+            None => element.and_then(|e| e.image_data()).and_then(|data| self.picture(data, cw, ch)),
+        };
+        if let Some(src) = src {
             let fit = match styles.map(|st| st.get_position().object_fit) {
                 Some(CssObjectFit::Contain) => ObjectFit::Contain,
                 Some(CssObjectFit::Cover) => ObjectFit::Cover,
@@ -883,9 +990,11 @@ impl Painter<'_> {
                 let (_, list, pos) = clusters.as_mut().unwrap();
                 let (mut lo, mut hi) = (usize::MAX, 0);
                 let mut advances = vec![];
+                let mut pieces = vec![];
                 while let Some(c) = list.get(*pos).filter(|c| c.style_index() == gr.style_index()) {
                     lo = lo.min(c.text_range().start);
                     hi = hi.max(c.text_range().end);
+                    pieces.push((c.text_range(), advances.iter().sum::<f32>()));
                     advances.push(c.advance());
                     *pos += 1;
                 }
@@ -924,7 +1033,15 @@ impl Painter<'_> {
                     (c, s.horizontal.px(), s.vertical.px())
                 });
                 let family = self.font_family(run.font()).unwrap_or_else(|| family(&span));
-                let glyphs = |color: Hsla, dx: f32, dy: f32| {
+                let spaced = span.get_inherited_text().letter_spacing.0.resolve(CSSPixelLength::new(font.font_size.computed_size().px())).px() != 0.0;
+                // GPUI has no letter-spacing, so spaced text is drawn a cluster at a time where parley put it.
+                let pieces: Vec<(String, f32)> = if spaced {
+                    pieces.into_iter().filter_map(|(r, x)| Some((text.get(r)?.to_string(), x * k))).collect()
+                } else {
+                    vec![(s.to_string(), 0.0)]
+                };
+                let glyphs = |color: Hsla, dx: f32, dy: f32, piece: &(String, f32)| {
+                    let (piece, dx) = (piece.0.clone(), dx + piece.1);
                     div()
                         .absolute()
                         .left(px(cx + gr.offset() * k + dx))
@@ -938,13 +1055,15 @@ impl Painter<'_> {
                         .when(deco.contains(TextDecorationLine::UNDERLINE), |d| d.underline())
                         .when(deco.contains(TextDecorationLine::LINE_THROUGH), |d| d.line_through())
                         .whitespace_nowrap()
-                        .child(s.to_string())
+                        .child(piece)
                         .into_any_element()
                 };
-                if let Some((c, dx, dy)) = shadow {
-                    out.push(glyphs(c, dx, dy));
+                for piece in &pieces {
+                    if let Some((c, dx, dy)) = shadow {
+                        out.push(glyphs(c, dx, dy, piece));
+                    }
+                    out.push(glyphs(hsla(span.clone_color()), 0.0, 0.0, piece));
                 }
-                out.push(glyphs(hsla(span.clone_color()), 0.0, 0.0));
             }
         }
     }

@@ -215,6 +215,28 @@ The original plan for this phase:
 - CSS transitions and animations.
 - `hui dev` with hot reload, a console panel and an element inspector.
 
+## Phase 6: front-end projects
+
+Goal: a developer with a Vite project (React, Vue, Svelte or plain TypeScript) adds hui in a
+minute, develops with a live window, and ships a Mac app, without touching Rust.
+
+- The official `npm create vite` templates (react-ts, vue-ts, svelte-ts, vanilla-ts) build
+  and run in hui unchanged, each with a test that clicks through it.
+- An npm package, `hui-rs`, that carries the prebuilt binary the way esbuild does (one
+  package per platform), with `npx hui dev` (runs `vite build --watch` and the window
+  together), `npx hui run dist`, and TypeScript types for `hui.invoke` and `hui.on`.
+- `hui bundle dist`: a double-clickable `MyApp.app` with the prebuilt runtime and the
+  built files inside. No Rust toolchain needed.
+- `location.pathname` and the history API work as history-based routers expect.
+- `App::embed` compiles a whole `dist` folder, hashed file names and all, into a Rust binary
+  that also registers commands.
+
+Exit: a fresh `npm create vite` React app goes `npm i -D hui-rs` → `npx hui dev` →
+`npx hui bundle` → a double-clickable `MyApp.app`, checked in CI.
+
+Not in scope: Vite's dev server with hot module replacement, which needs modules over HTTP
+and WebSockets. Rebuild-on-save with reload covers development for now.
+
 ## Related work
 
 - [gpui-kit](https://github.com/longbridge/gpui-kit) `gpui-shell` scripts GPUI from

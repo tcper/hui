@@ -51,6 +51,21 @@ fn clock() -> f64 {
 
 pub type SharedDoc = Rc<RefCell<HtmlDocument>>;
 
+/// System fonts, with the monospace names browsers know on macOS: Chrome draws `monospace`
+/// in Menlo, and hui uses Menlo for `ui-monospace` too (SF Mono's family name is hidden).
+fn font_context() -> parley::FontContext {
+    use parley::fontique::{Blob, FontInfoOverride, GenericFamily};
+    let mut ctx = parley::FontContext::new();
+    if let Some(menlo) = ctx.collection.family_id("Menlo") {
+        ctx.collection.set_generic_families(GenericFamily::Monospace, std::iter::once(menlo));
+        if let Ok(bytes) = fs::read("/System/Library/Fonts/Menlo.ttc") {
+            let alias = FontInfoOverride { family_name: Some("ui-monospace"), ..Default::default() };
+            ctx.collection.register_fonts(Blob::new(Arc::new(bytes)), Some(alias));
+        }
+    }
+    ctx
+}
+
 fn with_doc<R>(doc: &SharedDoc, f: impl FnOnce(&mut BaseDocument) -> R) -> R {
     let p = DISPATCH_DOC.get();
     if p.is_null() {
@@ -483,6 +498,7 @@ pub struct Page {
     /// The files the user picked. Page scripts can read these and no others.
     picked: Rc<RefCell<HashSet<PathBuf>>>,
     pub bridge: Rc<Bridge>,
+    pub files: Arc<Files>,
     /// Promises rejected with no handler yet, by promise, reported once jobs have run.
     unhandled: Rc<RefCell<Vec<(usize, String)>>>,
     js: JsContext,
@@ -577,6 +593,7 @@ impl Page {
             base_url: Some(BASE_URL.into()),
             net_provider: Some(Arc::new(FileProvider(files.clone()))),
             html_parser_provider: Some(Arc::new(blitz_html::HtmlProvider)),
+            font_ctx: Some(font_context()),
             ..Default::default()
         };
         let mut html_doc = HtmlDocument::from_html(html, config);
@@ -637,7 +654,7 @@ impl Page {
             bind_bridge(&ctx, &bridge)
         })
         .map_err(|e| e.to_string())?;
-        let mut page = Page { doc, errors: vec![], title, timers, fetch_rx, fetches, open_select, pick_files, picked, bridge, unhandled, js, _rt: rt };
+        let mut page = Page { doc, errors: vec![], title, timers, fetch_rx, fetches, open_select, pick_files, picked, bridge, files: files.clone(), unhandled, js, _rt: rt };
         page.eval("prelude.js", PRELUDE);
         for (src, inline, module) in classic.into_iter().chain(deferred) {
             let (name, code) = match src {
@@ -1201,6 +1218,23 @@ mod tests {
         click(&mut page, "#b");
         let first_lines: Vec<&str> = page.errors.iter().map(|e| e.lines().next().unwrap()).collect();
         assert_eq!(first_lines, ["Uncaught (in promise) Error: after await", "Uncaught (in promise) Error: in async listener"]);
+    }
+
+    #[test]
+    fn vite_templates_build_run_and_count_clicks() {
+        for name in ["react", "vue", "svelte", "vanilla"] {
+            let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/vite").join(name).join("dist");
+            let files = Files::Dir(dir);
+            let html = files.read("index.html").unwrap();
+            let mut page = Page::load(&html, files, "test").unwrap();
+            settle(&mut page);
+            assert_eq!(text(&page, ".counter").trim(), "Count is 0", "{name}");
+            click(&mut page, ".counter");
+            click(&mut page, ".counter");
+            settle(&mut page);
+            assert_eq!(text(&page, ".counter").trim(), "Count is 2", "{name}");
+            assert!(page.errors.is_empty(), "{name}: {:?}", page.errors);
+        }
     }
 
     fn js(page: &Page, expr: &str) -> String {

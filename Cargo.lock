@@ -2151,7 +2151,7 @@ dependencies = [
  "rand 0.9.5",
  "raw-window-handle",
  "regex",
- "resvg",
+ "resvg 0.49.0",
  "schemars",
  "seahash",
  "serde",
@@ -2725,6 +2725,7 @@ dependencies = [
  "image",
  "keyboard-types",
  "parley",
+ "resvg 0.50.0",
  "rquickjs",
  "serde",
  "serde_json",
@@ -4961,6 +4962,21 @@ dependencies = [
  "tiny-skia",
  "usvg 0.49.0",
  "zune-jpeg",
+]
+
+[[package]]
+name = "resvg"
+version = "0.50.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "77bb4b284cf8a5c8ae721594af53387fb755d2196fddb32b2acfb4fa9251fa0c"
+dependencies = [
+ "bytemuck",
+ "log",
+ "pico-args",
+ "rgb",
+ "svgtypes",
+ "tiny-skia",
+ "usvg 0.50.0",
 ]
 
 [[package]]

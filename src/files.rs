@@ -73,7 +73,7 @@ impl NetProvider for FileProvider {
 fn decode_data_url(rest: &str) -> Option<Vec<u8>> {
     let (meta, data) = rest.split_once(',')?;
     if !meta.ends_with(";base64") {
-        return Some(data.as_bytes().to_vec());
+        return Some(percent_decode(data));
     }
     let val = |c: u8| match c {
         b'A'..=b'Z' => Some(c - b'A'),
@@ -90,6 +90,26 @@ fn decode_data_url(rest: &str) -> Option<Vec<u8>> {
         out.extend_from_slice(&n.to_be_bytes()[1..chunk.len()]);
     }
     Some(out)
+}
+
+fn percent_decode(s: &str) -> Vec<u8> {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = bytes.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(std::str::from_utf8(h).ok()?, 16).ok());
+        match (bytes[i], hex) {
+            (b'%', Some(b)) => {
+                out.push(b);
+                i += 3;
+            }
+            (b, _) => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    out
 }
 
 pub struct ModuleLoader(pub Arc<Files>);
@@ -119,6 +139,7 @@ mod tests {
         assert_eq!(super::decode_data_url("text/plain;base64,aHVpIQ==").unwrap(), b"hui!");
         assert_eq!(super::decode_data_url("text/plain;base64,aHU=").unwrap(), b"hu");
         assert_eq!(super::decode_data_url("text/plain,abc").unwrap(), b"abc");
+        assert_eq!(super::decode_data_url("image/svg+xml,%3csvg%20a='1'%3e%").unwrap(), b"<svg a='1'>%");
     }
 
     #[test]
