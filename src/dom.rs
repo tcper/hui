@@ -466,8 +466,9 @@ fn event_detail<'js>(ctx: &Ctx<'js>, data: &DomEventData) -> rquickjs::Result<Ob
             o.set("clientY", d.coords.client_y)?;
             let transfer = d.data_transfer();
             o.set("dragTypes", transfer.types())?;
-            let (mut paths, mut sizes, mut mtimes) = (vec![], vec![], vec![]);
+            let (mut paths, mut names, mut sizes, mut mtimes) = (vec![], vec![], vec![], vec![]);
             for p in transfer.files() {
+                names.push(file_name(p));
                 let meta = fs::metadata(p).ok();
                 let modified = meta.as_ref().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
                 paths.push(p.to_string_lossy().to_string());
@@ -475,6 +476,7 @@ fn event_detail<'js>(ctx: &Ctx<'js>, data: &DomEventData) -> rquickjs::Result<Ob
                 mtimes.push(modified.map_or(0.0, |d| d.as_millis() as f64));
             }
             o.set("dragFiles", paths)?;
+            o.set("dragNames", names)?;
             o.set("dragSizes", sizes)?;
             o.set("dragMtimes", mtimes)?;
         }
@@ -801,6 +803,11 @@ fn http_fetch(id: u32, url: &str, method: &str, headers: &[(String, String)], bo
     Ok(FetchDone { id, status, url: url.to_string(), headers, body, error: None })
 }
 
+/// A file's name without its folder, split the way this OS splits paths.
+fn file_name(path: &std::path::Path) -> String {
+    path.file_name().unwrap_or_default().to_string_lossy().to_string()
+}
+
 fn storage_path(key: &str) -> Option<PathBuf> {
     let safe: String = key.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect();
     Some(crate::platform::storage_dir()?.join(format!("{safe}.json")))
@@ -1113,10 +1120,9 @@ impl Page {
 
     /// Gives a file `<input>` the files the user picked, sending `input` and `change`.
     pub fn choose_files(&mut self, input: NodeId, paths: Vec<PathBuf>) {
-        let name = |p: &PathBuf| p.file_name().unwrap_or_default().to_string_lossy().to_string();
         let label = match paths.as_slice() {
             [] => "No Files Selected".to_string(),
-            [one] => name(one),
+            [one] => file_name(one),
             many => format!("{} Files Selected", many.len()),
         };
         {
@@ -1136,8 +1142,9 @@ impl Page {
             .iter()
             .map(|m| m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0.0, |d| d.as_millis() as f64))
             .collect();
+        let names: Vec<String> = paths.iter().map(|p| file_name(p)).collect();
         let paths: Vec<String> = paths.iter().map(|p| p.to_string_lossy().to_string()).collect();
-        self.call("__filesChosen", (jid(input), paths, sizes, mtimes));
+        self.call("__filesChosen", (jid(input), paths, names, sizes, mtimes));
     }
 
     /// The user pasted: fires `paste` at the focused element with the clipboard's text, its
@@ -1908,7 +1915,7 @@ mod tests {
         let ev = BlitzKeyEvent {
             key: keyboard_types::Key::Character(c.into()),
             code: keyboard_types::Code::Unidentified,
-            modifiers: keyboard_types::Modifiers::META,
+            modifiers: crate::platform::ACTION_KEY,
             location: keyboard_types::Location::Standard,
             is_auto_repeating: false,
             is_composing: false,

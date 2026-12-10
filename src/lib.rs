@@ -1373,6 +1373,9 @@ mod tests {
 
     #[test]
     fn bundle_makes_an_app_that_finds_its_files() {
+        if !crate::platform::CAN_BUNDLE {
+            return;
+        }
         let root = std::env::temp_dir().join(format!("hui-bundle-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("project/dist/assets")).unwrap();

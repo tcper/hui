@@ -12,6 +12,9 @@ pub const SYSTEM_UI_FONT: &str = "Segoe UI";
 pub const MONOSPACE_FONT: &str = "Consolas";
 /// `navigator.platform` and `navigator.userAgentData.platform`.
 pub const NAVIGATOR_PLATFORM: (&str, &str) = ("Win32", "Windows");
+/// The key held for shortcuts such as copy and select all (Ctrl).
+#[cfg(test)]
+pub const ACTION_KEY: keyboard_types::Modifiers = keyboard_types::Modifiers::CONTROL;
 /// Whether `hui bundle` can make an app here.
 pub const CAN_BUNDLE: bool = false;
 

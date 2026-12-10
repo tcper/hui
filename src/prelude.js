@@ -627,14 +627,14 @@
 
   globalThis.__dispatch = (chain, type, bubbles, cancelable, detail) => {
     const event = new Event(type, { bubbles, cancelable });
-    const { dragTypes, dragFiles, dragSizes, dragMtimes, imeKind, imeData, ...rest } = detail;
+    const { dragTypes, dragFiles, dragNames, dragSizes, dragMtimes, imeKind, imeData, ...rest } = detail;
     Object.assign(event, rest);
     if (type === "composition") return composition(wrap(chain[0]), detail), 0;
     if (/^(input|keydown|keyup|beforeinput)$/.test(type)) event.isComposing = composing || (type !== "input" && justComposed);
     if (dragTypes) {
       event.dataTransfer = new DataTransfer();
       event.dataTransfer.__types = dragTypes;
-      event.dataTransfer.files = fileList(dragFiles.map((p, i) => pickedFile(p, dragSizes[i], dragMtimes[i])));
+      event.dataTransfer.files = fileList(dragFiles.map((p, i) => pickedFile(p, dragNames[i], dragSizes[i], dragMtimes[i])));
     }
     const root = D.root();
     const path = chain[chain.length - 1] === root ? chain : [...chain, root];
@@ -1356,8 +1356,7 @@
   }
   const mimeTypes = { txt: "text/plain", md: "text/markdown", csv: "text/csv", json: "application/json", html: "text/html", css: "text/css", js: "text/javascript", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", svg: "image/svg+xml", pdf: "application/pdf", zip: "application/zip" };
   const fileList = (files) => Object.assign(files, { item: (i) => files[i] ?? null });
-  const pickedFile = (path, size, lastModified) => {
-    const name = path.split("/").pop();
+  const pickedFile = (path, name, size, lastModified) => {
     const file = new File([], name, { type: mimeTypes[name.split(".").pop().toLowerCase()] ?? "", lastModified });
     let bytes = null;
     file.__data = () => (bytes ??= H.readFile(path) ?? new Uint8Array());
@@ -1365,9 +1364,9 @@
     Object.defineProperty(file, "size", { value: size });
     return file;
   };
-  globalThis.__filesChosen = (id, paths, sizes, mtimes) => {
+  globalThis.__filesChosen = (id, paths, names, sizes, mtimes) => {
     const input = wrap(id);
-    input.__files = fileList(paths.map((p, i) => pickedFile(p, sizes[i], mtimes[i])));
+    input.__files = fileList(paths.map((p, i) => pickedFile(p, names[i], sizes[i], mtimes[i])));
     fireOn(input, "input");
     fireOn(input, "change");
   };

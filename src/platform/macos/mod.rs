@@ -15,6 +15,9 @@ pub const MONOSPACE_FONT: &str = "Menlo";
 
 /// `navigator.platform` and `navigator.userAgentData.platform`.
 pub const NAVIGATOR_PLATFORM: (&str, &str) = ("MacIntel", "macOS");
+/// The key held for shortcuts such as copy and select all (Cmd).
+#[cfg(test)]
+pub const ACTION_KEY: keyboard_types::Modifiers = keyboard_types::Modifiers::META;
 /// Whether `hui bundle` can make an app here.
 pub const CAN_BUNDLE: bool = true;
 
