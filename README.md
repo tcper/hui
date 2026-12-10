@@ -300,7 +300,7 @@ Issues and pull requests are welcome.
 - `<img>` loads from `http(s)` URLs. Before, only app files and `data:` URLs loaded.
 - `URLSearchParams` encodes a space as `+`, as browsers do.
 - Scrollbars: scrolling elements show a macOS-style overlay thumb while they scroll. It fades out after about 0.7 s, and it can be dragged while it shows. Before, no scrollbar was drawn.
-- `examples/chat`: a 📎 button attaches any file (up to 10 MB). The file uploads to the chat server with a progress bar, and the message shows an image or a file card. Set `CHAT_UPLOAD_URL` to upload to another endpoint, such as `https://httpbin.org/anything`.
+- `examples/chat`: a 📎 button attaches any file (up to 10 MB). The file starts uploading as soon as it is attached, with a progress bar, and the message shows an image or a file card. Set `CHAT_UPLOAD_URL` to upload to another endpoint, such as `https://httpbin.org/anything`.
 
 ### 0.8.0
 

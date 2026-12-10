@@ -13,6 +13,7 @@ const state = {
   file: null, // the File to send with the next message
   http: "", // the server's http:// origin, for files
   upload: null, // CHAT_UPLOAD_URL, if set
+  uploading: null, // the attached file's upload: a promise of its URL
 };
 let ws;
 
@@ -180,7 +181,7 @@ new IntersectionObserver((entries) => {
   }
 }, { root: list, rootMargin: "200px 0px 0px 0px" }).observe($("top"));
 
-// The composer: Enter (submit) uploads the attached file, if any, then sends the blocks.
+// The composer: Enter (submit) waits for the attached file's upload, if any, then sends the blocks.
 input.addEventListener("submit", async () => {
   if ((input.isEmpty && !state.file) || state.sending) return;
   const message = { type: "send", channel: state.current, text: input.text, blocks: input.isEmpty ? null : input.value };
@@ -188,7 +189,7 @@ input.addEventListener("submit", async () => {
     const f = state.file;
     state.sending = true;
     try {
-      message.file = { name: f.name, size: f.size, type: f.type, url: await upload(f) };
+      message.file = { name: f.name, size: f.size, type: f.type, url: await (state.uploading ?? start(f)) };
     } catch (e) {
       $("attachment").querySelector(".status").textContent = e.message;
       return;
@@ -279,10 +280,12 @@ input.addEventListener("keydown", (e) => {
   } else if (e.key === "Escape") suggest([]);
 });
 
-// Attachments: a file from the 📎 picker, pasted or dropped. It uploads when the message is sent.
+// Attachments: a file from the 📎 picker, pasted or dropped. It uploads at once, as in Slack;
+// if that fails, Enter tries again.
 const MAX_FILE = 10 << 20;
 async function attach(file) {
   state.file = null;
+  state.uploading = null;
   const box = $("attachment");
   box.hidden = !file;
   box.replaceChildren();
@@ -309,6 +312,23 @@ async function attach(file) {
     chip.prepend(img);
   }
   box.append(chip, remove);
+  start(file).catch(() => {});
+}
+
+// Uploads the attached file, showing how it went on its chip.
+function start(file) {
+  const status = $("attachment").querySelector(".status");
+  status.textContent = "Uploading…";
+  const p = (state.uploading = upload(file));
+  p.then(
+    () => state.uploading === p && (status.textContent = "Uploaded"),
+    (e) => {
+      if (state.uploading !== p) return;
+      state.uploading = null;
+      status.textContent = e.message;
+    },
+  );
+  return p;
 }
 
 // An echo endpoint (httpbin) answers with the bytes it received instead of a file URL.

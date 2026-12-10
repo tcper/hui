@@ -1294,6 +1294,7 @@ mod tests {
         page.choose_files(picker, vec![report]);
         page.resolve();
         assert_eq!(js(&page, "document.getElementById('attachment').textContent.includes('report.pdf')"), "true");
+        wait(&mut page, "document.querySelector('#attachment .status').textContent === 'Uploaded'");
         page.eval("focus", "input.focus();");
         key(&mut page, keyboard_types::Key::Named(keyboard_types::NamedKey::Enter));
         wait(&mut page, "!!document.querySelector('#messages .message:last-child a.file')");
