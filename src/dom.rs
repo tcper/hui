@@ -1893,6 +1893,41 @@ mod tests {
     }
 
     #[test]
+    fn an_inline_background_covers_the_text_not_the_whole_line() {
+        let html = r#"<p style="margin:0; font:16px/40px sans-serif">a <span id="s" style="background:red; padding:2px 0; border:1px solid">code</span> b</p>"#;
+        let mut page = Page::load(html, Files::Embedded(vec![]), "test").unwrap();
+        page.resolve();
+        let doc = page.doc.borrow();
+        let span = doc.get_node(doc.get_element_by_id("s").unwrap()).unwrap();
+        let boxes = crate::render::inline_paint_boxes(span);
+        assert_eq!(boxes.len(), 1);
+        let [_, top, _, bottom] = boxes[0];
+        let height = bottom - top;
+        assert!((20.0..=28.0).contains(&height), "16px text, 2px padding and 1px border each side: {height}px tall, not the 40px line");
+        assert!((5.0..=11.0).contains(&top), "centred in the 40px line: top at {top}");
+    }
+
+    #[test]
+    fn selected_page_text_is_highlighted() {
+        let mut page = Page::load(r#"<p id="p" style="margin:0">hello world</p>"#, Files::Embedded(vec![]), "test").unwrap();
+        page.resolve();
+        let drawn = |page: &Page| {
+            let doc = page.doc.borrow();
+            let mut caches = crate::render::Caches::default();
+            let mut out = vec![];
+            crate::render::Painter::new(&doc, &mut caches, &page.files).paint(doc.root_element().id, 0.0, 0.0, &mut out);
+            out.len()
+        };
+        let before = drawn(&page);
+        {
+            let mut doc = page.doc.borrow_mut();
+            let p = doc.get_element_by_id("p").unwrap();
+            doc.set_text_selection(p, 0, p, 5);
+        }
+        assert_eq!(drawn(&page), before + 1, "one highlight behind \"hello\"");
+    }
+
+    #[test]
     fn a_text_field_draws_its_selection() {
         let mut page = Page::load(r#"<input id="a" value="hello">"#, Files::Embedded(vec![]), "test").unwrap();
         page.resolve();

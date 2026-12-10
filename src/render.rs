@@ -339,6 +339,8 @@ pub struct Painter<'a> {
     pub fading: bool,
     /// Whether a text input's caret is in the on half of its blink.
     pub caret_on: bool,
+    /// The selected byte range of each text block's layout text.
+    selection: HashMap<NodeId, (usize, usize)>,
 }
 
 impl<'a> Painter<'a> {
@@ -346,7 +348,8 @@ impl<'a> Painter<'a> {
         let scale = doc.viewport().hidpi_scale;
         let (w, h) = doc.viewport().window_size;
         let visible = [0.0, 0.0, w as f32 / scale, h as f32 / scale];
-        Painter { doc, caches, files, origin: (0.0, 0.0), visible, fading: false, caret_on: true }
+        let selection = doc.get_text_selection_ranges().into_iter().map(|(id, start, end)| (id, (start, end))).collect();
+        Painter { doc, caches, files, origin: (0.0, 0.0), visible, fading: false, caret_on: true, selection }
     }
 
     /// Whether a node at `x, y` (in the current space) can draw anything visible: its box,
@@ -873,6 +876,56 @@ impl Painter<'_> {
         }
     }
 
+}
+
+/// Where an inline element paints its background and border on each line it spans,
+/// `[left, top, right, bottom]` relative to its inline root's border box. Vertically that is
+/// its text's font ascent to descent, widened by its padding and border, as browsers paint
+/// it; Blitz's fragment boxes span the whole line box, which is right for `getClientRects`.
+pub fn inline_paint_boxes(node: &Node) -> Vec<[f32; 4]> {
+    let (Some(boxes), Some(root)) = (node.inline_fragment_boxes(), node.inline_root_ancestor()) else { return vec![] };
+    let Some(data) = root.element_data().and_then(|e| e.inline_layout_data.as_ref()) else { return vec![] };
+    let Some(st) = node.primary_styles() else { return vec![] };
+    let scale = data.layout.scale();
+    let inset = root.unrounded_layout().padding.top + root.unrounded_layout().border.top;
+    let origin = inset + data.block_offset;
+    let doc = node.tree();
+    let inside = |mut id: NodeId| loop {
+        if id == node.id {
+            return true;
+        }
+        match doc.get(id).and_then(|n| n.parent) {
+            Some(parent) if id != root.id => id = parent,
+            _ => return false,
+        }
+    };
+    let lines = data.layout.lines().filter_map(|line| {
+        let mut extent: Option<(f32, f32)> = None;
+        for item in line.items() {
+            let (top, bottom) = match item {
+                PositionedLayoutItem::GlyphRun(run) if inside(run.style().brush.id) => {
+                    let m = run.run().font_metrics();
+                    (run.baseline() - m.ascent, run.baseline() + m.descent)
+                }
+                PositionedLayoutItem::InlineBox(b) if inside(NodeId::from_u64(b.id)) => (b.y, b.y + b.height),
+                _ => continue,
+            };
+            extent = Some(extent.map_or((top, bottom), |(t, b)| (t.min(top), b.max(bottom))));
+        }
+        extent
+    });
+    let (p, b) = (st.get_padding(), st.get_border());
+    let pad = |v: &style::values::computed::NonNegativeLengthPercentage| v.0.resolve(CSSPixelLength::new(0.0)).px();
+    let edge = |w: f32, none: bool| if none { 0.0 } else { w };
+    let above = pad(&p.padding_top) + edge(b.border_top_width.0.to_f32_px(), b.border_top_style.none_or_hidden());
+    let below = pad(&p.padding_bottom) + edge(b.border_bottom_width.0.to_f32_px(), b.border_bottom_style.none_or_hidden());
+    boxes
+        .zip(lines)
+        .map(|(r, (top, bottom))| [r.left, origin + top / scale - above, r.right, origin + bottom / scale + below])
+        .collect()
+}
+
+impl Painter<'_> {
     /// Backgrounds and borders of the inline elements (`<span>`, `<code>`, `<a>`) inside an
     /// inline root at `x, y`, one box per line they cover, drawn under the text.
     /// ponytail: each line's box gets every rounded corner and border side (CSS would slice
@@ -880,7 +933,9 @@ impl Painter<'_> {
     fn inline_backgrounds(&mut self, root: &Node, x: f32, y: f32, out: &mut Vec<AnyElement>) {
         for &child in root.children.iter() {
             let Some(node) = self.doc.get_node(child) else { continue };
-            let Some(fragments) = node.inline_fragment_boxes() else { continue };
+            if node.inline_fragment_boxes().is_none() {
+                continue;
+            }
             if let Some(st) = node.primary_styles() {
                 let current = st.clone_color();
                 let bg = hsla(st.get_background().background_color.resolve_to_absolute(&current));
@@ -890,13 +945,13 @@ impl Painter<'_> {
                 let border = hsla(b.border_top_color.resolve_to_absolute(&current));
                 let radius = b.border_top_left_radius.0.width.0.resolve(CSSPixelLength::new(0.0)).px();
                 if bg.a > 0.0 || (width > 0.0 && border.a > 0.0) {
-                    for r in fragments {
+                    for [left, top, right, bottom] in inline_paint_boxes(node) {
                         let mut d = div()
                             .absolute()
-                            .left(px(x + r.left))
-                            .top(px(y + r.top))
-                            .w(px(r.right - r.left))
-                            .h(px(r.bottom - r.top))
+                            .left(px(x + left))
+                            .top(px(y + top))
+                            .w(px(right - left))
+                            .h(px(bottom - top))
                             .rounded(px(radius))
                             .bg(bg);
                         if width > 0.0 {
@@ -1179,6 +1234,22 @@ impl Painter<'_> {
         let cy = cy + input_dy;
         if element.is_some_and(|e| e.inline_layout_data.is_some()) {
             self.inline_backgrounds(node, x, y, out);
+            if let Some(&(start, end)) = self.selection.get(&node.id) {
+                use parley::{Affinity, Cursor, Selection};
+                let range = Selection::new(Cursor::from_byte_index(layout, start, Affinity::Downstream), Cursor::from_byte_index(layout, end, Affinity::Downstream));
+                range.geometry_with(layout, |r, _| {
+                    out.push(
+                        div()
+                            .absolute()
+                            .left(px(cx + r.x0 as f32 * k))
+                            .top(px(cy + r.y0 as f32 * k))
+                            .w(px((r.x1 - r.x0) as f32 * k))
+                            .h(px((r.y1 - r.y0) as f32 * k))
+                            .bg(rgb(0xb4d5fe))
+                            .into_any_element(),
+                    )
+                });
+            }
         }
         let masked = tag == "input" && input_type == "password";
         for line in layout.lines() {

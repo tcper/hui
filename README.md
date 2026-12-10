@@ -305,6 +305,8 @@ Issues and pull requests are welcome.
 
 ### Unreleased
 
+- Selected page text is highlighted. Before, dragging across text selected it (Cmd+C copied it) but drew nothing.
+- Inline backgrounds and borders (inline `code`, highlighted mentions) cover the text, not the whole line height, as in browsers.
 - Windows x64 (experimental, from source). CI builds and tests every push on Windows. The macOS-only code moved into `src/platform`. On Windows:
   - `system-ui` is Segoe UI and `monospace` is Consolas, as in Chrome.
   - Shortcuts use Ctrl (copy, paste, select all, the composer's formatting keys).
