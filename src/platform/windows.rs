@@ -303,7 +303,12 @@ mod tests {
         let (size, bytes) = ts.rasterize_glyph(&params, bounds).unwrap();
         let (w, h) = (size.width.0 as usize, size.height.0 as usize);
         let ink = (0..w).filter(|&x| (0..h).any(|y| bytes[(y * w + x) * 4 + 3] > 40)).count();
-        assert!((22..=29).contains(&ink), "the face is {ink} device pixels wide; Chrome draws 26");
+        let peaks: Vec<u8> = (0..4).map(|c| bytes.iter().skip(c).step_by(4).copied().max().unwrap_or(0)).collect();
+        assert!(
+            (22..=29).contains(&ink),
+            "the face is {ink} device pixels wide; Chrome draws 26 (bounds {bounds:?}, {} bytes for {w}x{h}, channel peaks {peaks:?})",
+            bytes.len()
+        );
     }
 
     #[test]
