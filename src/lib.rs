@@ -1213,7 +1213,8 @@ mod tests {
         let app = super::App::new(ui("index.html"))
             .file("app.js", ui("app.js"))
             .file("style.css", ui("style.css"))
-            .command("server", move |_: ()| url.clone());
+            .command("server", move |_: ()| url.clone())
+            .command("upload", |_: ()| None::<String>);
         let mut page = app.page().0.unwrap();
         page.bridge.bell_rx.borrow_mut().take();
         page.set_viewport(1000, 700, 1.0);

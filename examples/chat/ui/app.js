@@ -12,6 +12,7 @@ const state = {
   loading: false,
   file: null, // the File to send with the next message
   http: "", // the server's http:// origin, for files
+  upload: null, // CHAT_UPLOAD_URL, if set
 };
 let ws;
 
@@ -159,6 +160,7 @@ function receive(event) {
 function connect() {
   hui.invoke("server").then((url) => {
     state.http = url.replace(/^ws/, "http");
+    hui.invoke("upload").then((u) => (state.upload = u));
     ws = new WebSocket(url);
     ws.onopen = () => ($("status").textContent = "Connected");
     ws.onmessage = receive;
@@ -309,15 +311,23 @@ async function attach(file) {
   box.append(chip, remove);
 }
 
+// An echo endpoint (httpbin) answers with the bytes it received instead of a file URL.
+const echoed = (data, type) =>
+  data.startsWith("data:") ? data.replace(/^data:[^;,]*/, "data:" + type) : "data:text/plain;charset=utf-8," + encodeURIComponent(data);
+
 // PUT the file to the server, filling the bar as it goes; resolves to the file's URL.
 const upload = (file) =>
   new Promise((resolve, reject) => {
     const fill = $("attachment").querySelector(".fill");
     const xhr = new XMLHttpRequest();
-    xhr.open("PUT", state.http + "/files");
+    xhr.open("PUT", state.upload ?? state.http + "/files");
     xhr.responseType = "json";
     xhr.upload.onprogress = (e) => (fill.style.width = (100 * e.loaded) / e.total + "%");
-    xhr.onload = () => (xhr.status === 200 ? resolve(xhr.response.url) : reject(new Error(xhr.response?.error ?? "Upload failed.")));
+    xhr.onload = () => {
+      if (xhr.status !== 200) return reject(new Error(xhr.response?.error ?? `Upload failed (${xhr.status}).`));
+      const { url, data } = xhr.response;
+      resolve(typeof data === "string" ? echoed(data, file.type || "application/octet-stream") : url);
+    };
     xhr.onerror = () => reject(new Error("Upload failed. Check the connection and press Enter to try again."));
     xhr.send(file);
   });
