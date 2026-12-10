@@ -129,6 +129,25 @@ mod tests {
     }
 
     #[test]
+    fn badge_text_fits_the_icon() {
+        assert_eq!(badge_text("3"), "3");
+        assert_eq!(badge_text("42"), "42");
+        assert_eq!(badge_text("100"), "99+");
+        assert_eq!(badge_text("•"), "");
+    }
+
+    #[test]
+    fn a_badge_icon_is_a_red_dot_with_white_text() {
+        let pixels = badge_pixels("8").expect("drawn");
+        let at = |x: usize, y: usize| &pixels[(y * 32 + x) * 4..][..4];
+        assert_eq!(at(4, 16)[..3], [0x5A, 0x1E, 0xE0], "red near the edge (BGRA)");
+        assert_eq!(at(4, 16)[3], 255, "opaque inside the circle");
+        let white = (8..24).flat_map(|y| (8..24).map(move |x| (x, y))).filter(|&(x, y)| at(x, y)[..3].iter().all(|&c| c > 200)).count();
+        assert!(white > 10, "white text in the middle, found {white} pixels");
+        assert_eq!(at(0, 0)[3], 0, "transparent corner");
+    }
+
+    #[test]
     fn notifications_queue_for_the_window_and_permission_is_granted() {
         let _sink = crate::notify::TEST_SINK.lock().unwrap_or_else(|e| e.into_inner());
         let (tx, rx) = std::sync::mpsc::channel();
