@@ -7,6 +7,10 @@
 mod macos;
 #[cfg(target_os = "macos")]
 pub use macos::*;
+#[cfg(target_os = "windows")]
+mod windows;
+#[cfg(target_os = "windows")]
+pub use windows::*;
 
 /// One glyph drawn by the OS: BGRA pixels with straight alpha, and where its top-left
 /// corner sits relative to the pen position on the baseline, all in device pixels.

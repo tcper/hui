@@ -13,6 +13,11 @@ pub const SYSTEM_UI_FONT: &str = ".SystemUIFont";
 /// Chrome draws `monospace` in Menlo on macOS.
 pub const MONOSPACE_FONT: &str = "Menlo";
 
+/// `navigator.platform` and `navigator.userAgentData.platform`.
+pub const NAVIGATOR_PLATFORM: (&str, &str) = ("MacIntel", "macOS");
+/// Whether `hui bundle` can make an app here.
+pub const CAN_BUNDLE: bool = true;
+
 /// Where `localStorage` files live.
 pub fn storage_dir() -> Option<PathBuf> {
     Some(std::env::home_dir()?.join(".hui").join("storage"))

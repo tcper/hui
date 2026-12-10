@@ -253,6 +253,9 @@ fn load_dir(dir: &Path, key: Option<&str>, bridge: Rc<Bridge>) -> Result<Page, S
 /// let app = hui::bundle("dist", ".").unwrap();   // ./My App.app
 /// ```
 pub fn bundle(dir: impl AsRef<Path>, out: impl AsRef<Path>) -> Result<PathBuf, String> {
+    if !platform::CAN_BUNDLE {
+        return Err("hui bundle makes macOS apps for now; Windows bundles come in a later release.".into());
+    }
     let dir = dir.as_ref();
     let html = fs::read_to_string(dir.join("index.html")).map_err(|e| format!("{}: {e}", dir.join("index.html").display()))?;
     let title = html.split_once("<title>").and_then(|(_, rest)| rest.split_once("</title>")).map(|(t, _)| t.trim().to_string());
@@ -1350,6 +1353,22 @@ mod tests {
         }
         offenders.sort();
         assert!(offenders.is_empty(), "OS-specific code outside src/platform: {offenders:?}");
+    }
+
+    #[test]
+    fn bundling_is_refused_where_the_platform_cannot_bundle() {
+        let dir = std::env::temp_dir().join(format!("hui-bundle-guard-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("index.html"), "<title>T</title>").unwrap();
+        let out = dir.with_extension("out");
+        let result = super::bundle(&dir, &out);
+        if crate::platform::CAN_BUNDLE {
+            assert!(result.is_ok(), "{result:?}");
+        } else {
+            assert_eq!(result.unwrap_err(), "hui bundle makes macOS apps for now; Windows bundles come in a later release.");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&out);
     }
 
     #[test]

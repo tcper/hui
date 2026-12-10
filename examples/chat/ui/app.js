@@ -202,8 +202,10 @@ input.addEventListener("submit", async () => {
   attach(null);
 });
 
-// The toolbar: commands, and pressed states that follow the caret.
+// The toolbar: commands, and pressed states that follow the caret. Shortcut hints say
+// Ctrl where the action key is Ctrl.
 for (const button of document.querySelectorAll("#toolbar button")) {
+  if (navigator.platform.startsWith("Win")) button.title = button.title.replaceAll("Cmd+", "Ctrl+");
   button.addEventListener("click", () => {
     if (button.dataset.style) input.toggle(button.dataset.style);
     else if (button.dataset.block) input.setBlock(button.dataset.block);

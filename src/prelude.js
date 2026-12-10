@@ -1469,7 +1469,8 @@
   };
   globalThis.Notification = Notification;
   globalThis.navigator = {
-    userAgent: "hui", language: "en-US", languages: ["en-US"], platform: "", onLine: true, hardwareConcurrency: 4, clipboard,
+    userAgent: "hui", language: "en-US", languages: ["en-US"], platform: H.platform[0], onLine: true, hardwareConcurrency: 4, clipboard,
+    userAgentData: { platform: H.platform[1], mobile: false, brands: [] },
     // The Badging API: a count on the dock icon, a dot with no count, nothing for 0.
     async setAppBadge(n) { H.badge(n === undefined ? "•" : +n ? String(Math.floor(+n)) : null); },
     async clearAppBadge() { H.badge(null); },

@@ -554,6 +554,8 @@ fn bind_notifications<'js>(ctx: &Ctx<'js>, bridge: &Rc<Bridge>) -> rquickjs::Res
         notify::connect(b.tx.clone(), b.bell.clone());
         notify::post(&id, &title, &body);
     })?)?;
+    let (platform, ua) = crate::platform::NAVIGATOR_PLATFORM;
+    host.set("platform", vec![platform, ua])?;
     host.set("notifyClose", Function::new(ctx.clone(), |id: String| notify::close(&id))?)?;
     let b = bridge.clone();
     host.set("notifyPermission", Function::new(ctx.clone(), move || {
@@ -1870,6 +1872,15 @@ mod tests {
         crate::render::Painter::new(&doc, &mut caches, &page.files).paint(doc.root_element().id, -scroll.x as f32, -scroll.y as f32, &mut drawn);
         // 600px shows 12 boxes of 50px; the slack around the window adds a few more.
         assert!((12..=20).contains(&drawn.len()), "drew {} boxes", drawn.len());
+    }
+
+    #[test]
+    fn navigator_names_the_platform() {
+        let page = Page::load("<p></p>", Files::Embedded(vec![]), "test").unwrap();
+        let (platform, ua) = crate::platform::NAVIGATOR_PLATFORM;
+        assert_eq!(js(&page, "navigator.platform"), platform);
+        assert_eq!(js(&page, "navigator.userAgentData.platform"), ua);
+        assert_eq!(js(&page, "navigator.userAgentData.mobile"), "false");
     }
 
     #[test]
