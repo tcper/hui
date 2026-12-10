@@ -309,6 +309,29 @@ mod tests {
         assert!((22..=29).contains(&ink), "the face is {ink} device pixels wide; Chrome draws 26");
     }
 
+    /// GPUI draws no frames while the window is minimized, which is when toasts and the badge
+    /// matter most, so queuing wakes a task instead of waiting for the next frame.
+    #[test]
+    fn queuing_wakes_the_task_without_a_frame() {
+        let (tx, mut rx) = futures::channel::mpsc::unbounded();
+        WAKE.with(|w| *w.borrow_mut() = Some(tx));
+        post_notification("dm", "Ana", "hi");
+        assert_eq!(rx.try_next().ok().flatten(), Some(()));
+        WAKE.with(|w| *w.borrow_mut() = None);
+        QUEUE.with(|q| q.borrow_mut().clear());
+    }
+
+    /// The taskbar refuses overlays until the window's button exists, so the badge stays
+    /// wanted until it has been applied.
+    #[test]
+    fn a_badge_waits_until_the_taskbar_takes_it() {
+        HWND_SEEN.with(|h| h.set(None));
+        BADGE_WANTED.with(|b| *b.borrow_mut() = Some(Some("3".into())));
+        apply_badge();
+        assert_eq!(BADGE_WANTED.with(|b| b.borrow().clone()), Some(Some("3".into())), "no window yet: still wanted");
+        BADGE_WANTED.with(|b| *b.borrow_mut() = None);
+    }
+
     #[test]
     fn badge_text_fits_the_icon() {
         assert_eq!(badge_text("3"), "3");
