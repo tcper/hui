@@ -245,7 +245,7 @@ mod badge {
     /// Puts the badge for `label` on this window's taskbar button, or clears it.
     pub fn show(window: &gpui::Window, label: Option<&str>) {
         use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-        let Ok(handle) = window.window_handle() else { return };
+        let Ok(handle) = HasWindowHandle::window_handle(window) else { return };
         let RawWindowHandle::Win32(raw) = handle.as_raw() else { return };
         let hwnd = HWND(raw.hwnd.get() as *mut _);
         let icon = label.and_then(|l| icon(&badge_text(l)));
@@ -280,6 +280,30 @@ mod tests {
         );
         assert_eq!(storage_dir_in(None, profile).unwrap(), PathBuf::from(r"C:\Users\me\.hui\storage"));
         assert_eq!(storage_dir_in(None, None), None);
+    }
+
+    /// GPUI draws emoji itself on Windows. At 14px on a 2x screen Chrome draws a 26px face; on
+    /// macOS GPUI drew 33px, which is why `platform/macos/emoji.rs` exists.
+    #[test]
+    fn gpui_draws_emoji_at_the_size_chrome_does() {
+        let ts = gpui_platform::current_platform(true).text_system();
+        let font_id = ts.font_id(&gpui::font("Segoe UI Emoji")).unwrap();
+        let glyph_id = ts.glyph_for_char(font_id, '🙂').unwrap();
+        let params = gpui::RenderGlyphParams {
+            font_id,
+            glyph_id,
+            font_size: gpui::px(14.0),
+            subpixel_variant: Default::default(),
+            scale_factor: 2.0,
+            is_emoji: true,
+            subpixel_rendering: false,
+            dilation: 0,
+        };
+        let bounds = ts.glyph_raster_bounds(&params).unwrap();
+        let (size, bytes) = ts.rasterize_glyph(&params, bounds).unwrap();
+        let (w, h) = (size.width.0 as usize, size.height.0 as usize);
+        let ink = (0..w).filter(|&x| (0..h).any(|y| bytes[(y * w + x) * 4 + 3] > 40)).count();
+        assert!((22..=29).contains(&ink), "the face is {ink} device pixels wide; Chrome draws 26");
     }
 
     #[test]
