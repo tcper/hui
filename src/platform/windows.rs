@@ -1,7 +1,9 @@
-//! Windows: fonts, links and storage. Notifications, the taskbar badge, the HTML clipboard
-//! and emoji drawing are step 2 of phase 9; until then they do nothing, and pages are told
-//! notifications are denied so they don't believe one was shown.
+//! Windows: fonts, links, storage, and toast notifications through GPUI.
+//!
+//! GPUI's toast calls need the app, which the page's host functions don't have, so
+//! notifications are queued here and the window serves the queue each frame.
 
+use std::cell::RefCell;
 use std::path::PathBuf;
 
 use crate::platform::EmojiRaster;
@@ -47,15 +49,60 @@ pub fn clipboard_html() -> Option<String> {
     None
 }
 
-pub fn request_notification_permission() {
-    crate::notify::tell(String::new(), "denied");
+/// What the page asked of the notification center and the taskbar, for the window to do.
+#[derive(Debug, PartialEq)]
+enum Request {
+    Show { tag: String, title: String, body: String },
+    Dismiss(String),
+    Badge(Option<String>),
 }
 
-pub fn post_notification(_id: &str, _title: &str, _body: &str) {}
+thread_local! {
+    static QUEUE: RefCell<Vec<Request>> = const { RefCell::new(vec![]) };
+}
 
-pub fn close_notification(_id: &str) {}
+fn queue(request: Request) {
+    QUEUE.with(|q| q.borrow_mut().push(request));
+}
 
-pub fn set_badge(_label: Option<&str>) {}
+/// Sets the AppUserModelID toasts are shown under, and sends clicks back to the page.
+pub fn start(cx: &mut gpui::App, id: &str, name: &str) {
+    cx.set_app_identity(id, name);
+    cx.on_system_notification_response(|response, cx| {
+        crate::notify::tell(response.tag.to_string(), "click");
+        cx.activate(true);
+    });
+}
+
+/// Does what the page queued: shows and dismisses toasts.
+pub fn serve(_window: &mut gpui::Window, cx: &mut gpui::App) {
+    for request in QUEUE.with(|q| std::mem::take(&mut *q.borrow_mut())) {
+        match request {
+            Request::Show { tag, title, body } => {
+                cx.show_system_notification(gpui::SystemNotification { tag: tag.into(), title: title.into(), body: body.into(), actions: vec![] })
+            }
+            Request::Dismiss(tag) => cx.dismiss_system_notification(&tag).detach(),
+            Request::Badge(_) => {}
+        }
+    }
+}
+
+/// GPUI cannot ask Windows whether toasts are on, and drops them silently when they are off.
+pub fn request_notification_permission() {
+    crate::notify::tell(String::new(), "granted");
+}
+
+pub fn post_notification(id: &str, title: &str, body: &str) {
+    queue(Request::Show { tag: id.into(), title: title.into(), body: body.into() });
+}
+
+pub fn close_notification(id: &str) {
+    queue(Request::Dismiss(id.into()));
+}
+
+pub fn set_badge(label: Option<&str>) {
+    queue(Request::Badge(label.map(str::to_string)));
+}
 
 pub fn color_font_name(_data: &[u8], _index: u32) -> Option<String> {
     None
@@ -82,11 +129,23 @@ mod tests {
     }
 
     #[test]
-    fn notifications_are_denied_until_windows_can_show_them() {
+    fn notifications_queue_for_the_window_and_permission_is_granted() {
         let _sink = crate::notify::TEST_SINK.lock().unwrap_or_else(|e| e.into_inner());
         let (tx, rx) = std::sync::mpsc::channel();
         crate::notify::connect(tx, None);
         request_notification_permission();
-        assert!(matches!(rx.try_recv(), Ok(crate::dom::Inbound::Notification { what: "denied", .. })));
+        assert!(matches!(rx.try_recv(), Ok(crate::dom::Inbound::Notification { what: "granted", .. })));
+        post_notification("dm", "Ana", "hi");
+        post_notification("dm", "Ana", "hi again");
+        close_notification("dm");
+        let queued = QUEUE.with(|q| std::mem::take(&mut *q.borrow_mut()));
+        assert_eq!(
+            queued,
+            vec![
+                Request::Show { tag: "dm".into(), title: "Ana".into(), body: "hi".into() },
+                Request::Show { tag: "dm".into(), title: "Ana".into(), body: "hi again".into() },
+                Request::Dismiss("dm".into()),
+            ]
+        );
     }
 }

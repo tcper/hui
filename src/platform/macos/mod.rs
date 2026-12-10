@@ -20,6 +20,12 @@ pub const ACTION_KEY: keyboard_types::Modifiers = keyboard_types::Modifiers::MET
 /// Whether `hui bundle` can make an app here.
 pub const CAN_BUNDLE: bool = true;
 
+/// Called once at startup with the app's identity. macOS takes it from the bundle.
+pub fn start(_cx: &mut gpui::App, _id: &str, _name: &str) {}
+
+/// Called each frame with the window. macOS posts notifications as they are made.
+pub fn serve(_window: &mut gpui::Window, _cx: &mut gpui::App) {}
+
 /// Where `localStorage` files live.
 pub fn storage_dir() -> Option<PathBuf> {
     Some(std::env::home_dir()?.join(".hui").join("storage"))

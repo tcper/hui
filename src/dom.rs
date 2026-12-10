@@ -825,6 +825,8 @@ fn describe(e: CaughtError) -> String {
 
 pub struct Page {
     pub doc: SharedDoc,
+    /// Names the app's saved data, and its identity for the OS.
+    pub storage_key: String,
     pub errors: Vec<String>,
     pub title: Option<String>,
     timers: Rc<RefCell<Vec<Timer>>>,
@@ -1032,7 +1034,7 @@ impl Page {
             host.set("reportError", Function::new(ctx.clone(), move |message: String| t.borrow_mut().push(message))?)
         })
         .map_err(|e| e.to_string())?;
-        let mut page = Page { doc, errors: vec![], title, timers, fetch_rx, fetches, conns, open_select, pick_files, picked, bridge, files: files.clone(), shell, window_active, unhandled, thrown, js, _rt: rt };
+        let mut page = Page { doc, storage_key: storage_key.to_string(), errors: vec![], title, timers, fetch_rx, fetches, conns, open_select, pick_files, picked, bridge, files: files.clone(), shell, window_active, unhandled, thrown, js, _rt: rt };
         page.eval("prelude.js", PRELUDE);
         page.eval("composer.js", COMPOSER);
         for (src, inline, module) in classic.into_iter().chain(deferred) {

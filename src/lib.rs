@@ -602,7 +602,9 @@ fn open(page: Result<Page, String>, dev: Option<PathBuf>) {
         eprintln!("{e}");
     }
     let title = page.title.clone().unwrap_or_else(|| "hui".into());
+    let app_id = platform::app_id(&page.storage_key);
     gpui_platform::application().run(move |cx: &mut gpui::App| {
+        platform::start(cx, &app_id, &title);
         let options = WindowOptions {
             titlebar: Some(TitlebarOptions { title: Some(title.into()), ..Default::default() }),
             ..Default::default()
@@ -1025,6 +1027,7 @@ impl Render for View {
         let size = window.viewport_size();
         self.page.set_viewport(f32::from(size.width) as u32, f32::from(size.height) as u32, window.scale_factor());
         self.serve_clipboard(cx);
+        platform::serve(window, cx);
         self.page.window_active.set(window.is_window_active());
         // A file drag that left the window without a drop
         if !cx.has_active_drag() && let Some(event) = self.drag.take() {
