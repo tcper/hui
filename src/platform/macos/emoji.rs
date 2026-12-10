@@ -11,6 +11,8 @@ use objc2_core_graphics::{CGBitmapContextCreate, CGColorSpace, CGImageAlphaInfo}
 use objc2_core_text::{CTFont, CTFontOrientation};
 use std::ptr::NonNull;
 
+use crate::platform::EmojiRaster;
+
 /// The PostScript name Core Text knows a colour font by; `None` for a font without colour
 /// bitmaps or layers.
 pub fn color_font_name(data: &[u8], index: u32) -> Option<String> {
@@ -20,17 +22,8 @@ pub fn color_font_name(data: &[u8], index: u32) -> Option<String> {
     color.then(|| f.localized_strings(StringId::POSTSCRIPT_NAME).english_or_first().map(|s| s.to_string()))?
 }
 
-/// One glyph drawn by Core Text: BGRA pixels with straight alpha, and where its top-left
-/// corner sits relative to the pen position on the baseline, all in device pixels.
-pub struct Raster {
-    pub width: u32,
-    pub height: u32,
-    pub bgra: Vec<u8>,
-    pub left: f32,
-    pub top: f32,
-}
-
-pub fn rasterize(font: &str, glyph: u16, size: f32) -> Option<Raster> {
+/// Draws one glyph with Core Text at `size` device pixels.
+pub fn rasterize_emoji(font: &str, glyph: u16, size: f32) -> Option<EmojiRaster> {
     // SAFETY: the name is a valid CFString and a null matrix means identity.
     let font = unsafe { CTFont::with_name(&CFString::from_str(font), size as f64, std::ptr::null()) };
     let mut g = glyph;
@@ -59,7 +52,7 @@ pub fn rasterize(font: &str, glyph: u16, size: f32) -> Option<Raster> {
         }
         px.swap(0, 2);
     }
-    Some(Raster { width: width as u32, height: height as u32, bgra: rgba, left: left as f32, top: -(bottom as f32 + height as f32) })
+    Some(EmojiRaster { width: width as u32, height: height as u32, bgra: rgba, left: left as f32, top: -(bottom as f32 + height as f32) })
 }
 
 #[cfg(test)]
@@ -76,8 +69,8 @@ mod tests {
         let mut chars: Vec<u16> = "🙂".encode_utf16().collect();
         let mut glyphs = [0u16; 2];
         assert!(unsafe { font.glyphs_for_characters(NonNull::from(&mut chars[0]), NonNull::from(&mut glyphs[0]), 2) });
-        let r = rasterize(&name, glyphs[0], 28.0).unwrap();
-        let ink = |r: &Raster| (0..r.width).filter(|&x| (0..r.height).any(|y| r.bgra[((y * r.width + x) * 4 + 3) as usize] > 40)).count();
+        let r = rasterize_emoji(&name, glyphs[0], 28.0).unwrap();
+        let ink = |r: &EmojiRaster| (0..r.width).filter(|&x| (0..r.height).any(|y| r.bgra[((y * r.width + x) * 4 + 3) as usize] > 40)).count();
         assert_eq!(ink(&r), 26, "28 device pixels draw a 26px face, as Chrome does on a 2x screen");
         assert!(color_font_name(&std::fs::read("/System/Library/Fonts/Helvetica.ttc").unwrap(), 0).is_none());
     }

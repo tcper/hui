@@ -1,0 +1,31 @@
+//! macOS: AppKit, UserNotifications and Core Text.
+
+mod emoji;
+mod notify;
+
+pub use emoji::{color_font_name, rasterize_emoji};
+pub use notify::{close_notification, post_notification, request_notification_permission, set_badge};
+
+use std::path::PathBuf;
+
+/// The font GPUI knows the system UI font by.
+pub const SYSTEM_UI_FONT: &str = ".SystemUIFont";
+/// Chrome draws `monospace` in Menlo on macOS.
+pub const MONOSPACE_FONT: &str = "Menlo";
+
+/// Where `localStorage` files live.
+pub fn storage_dir() -> Option<PathBuf> {
+    Some(std::env::home_dir()?.join(".hui").join("storage"))
+}
+
+/// Opens a link in the default browser or mail app.
+pub fn open_url(url: &str) {
+    let _ = std::process::Command::new("open").arg(url).spawn();
+}
+
+/// The clipboard's HTML, which GPUI's clipboard does not carry (it has text and images).
+pub fn clipboard_html() -> Option<String> {
+    use objc2_app_kit::{NSPasteboard, NSPasteboardTypeHTML};
+    let html = NSPasteboard::generalPasteboard().stringForType(unsafe { NSPasteboardTypeHTML })?;
+    Some(html.to_string())
+}

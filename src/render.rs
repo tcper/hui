@@ -25,9 +25,9 @@ pub fn hsla(c: AbsoluteColor) -> Hsla {
 
 fn family(st: &ComputedValues) -> SharedString {
     match st.get_font().font_family.families.iter().next() {
-        Some(SingleFontFamily::Generic(GenericFontFamily::Monospace)) => "Menlo".into(),
+        Some(SingleFontFamily::Generic(GenericFontFamily::Monospace)) => crate::platform::MONOSPACE_FONT.into(),
         Some(SingleFontFamily::FamilyName(n)) => n.name.to_string().into(),
-        _ => ".SystemUIFont".into(),
+        _ => crate::platform::SYSTEM_UI_FONT.into(),
     }
 }
 
@@ -492,7 +492,7 @@ impl Painter<'_> {
         let read = |id| f.localized_strings(id).english_or_first().map(|s| s.to_string());
         let name = read(StringId::TYPOGRAPHIC_FAMILY_NAME).or_else(|| read(StringId::FAMILY_NAME))?;
         let name: SharedString = if name.starts_with('.') || name.starts_with("SF Pro") || name == "System Font" {
-            ".SystemUIFont".into()
+            crate::platform::SYSTEM_UI_FONT.into()
         } else {
             name.into()
         };
@@ -502,7 +502,7 @@ impl Painter<'_> {
 
     fn color_font(&mut self, font: &parley::FontData) -> Option<String> {
         let key = (font.data.id(), font.index);
-        self.caches.color_fonts.entry(key).or_insert_with(|| crate::emoji::color_font_name(font.data.data(), font.index)).clone()
+        self.caches.color_fonts.entry(key).or_insert_with(|| crate::platform::color_font_name(font.data.data(), font.index)).clone()
     }
 
     fn emoji(&mut self, font: &str, glyph: u32, size: f32) -> Option<Emoji> {
@@ -511,7 +511,7 @@ impl Painter<'_> {
             .emoji
             .entry(key)
             .or_insert_with(|| {
-                let r = crate::emoji::rasterize(font, glyph as u16, size)?;
+                let r = crate::platform::rasterize_emoji(font, glyph as u16, size)?;
                 let buffer = image::RgbaImage::from_raw(r.width, r.height, r.bgra)?;
                 let image = Arc::new(RenderImage::new(vec![image::Frame::new(buffer)]));
                 Some((image, [r.left, r.top, r.width as f32, r.height as f32]))

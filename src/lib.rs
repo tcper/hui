@@ -163,10 +163,10 @@
 #![warn(missing_docs)]
 
 mod dom;
-mod emoji;
 mod files;
 mod geometry;
 mod notify;
+mod platform;
 mod render;
 mod socket;
 
@@ -892,7 +892,7 @@ impl View {
             ClipboardEntry::Image(img) => Some((img.format.mime_type().to_string(), img.bytes.clone())),
             _ => None,
         });
-        self.page.paste(text, pasteboard_html(), images.collect());
+        self.page.paste(text, platform::clipboard_html(), images.collect());
         cx.notify();
     }
 
@@ -920,13 +920,6 @@ impl View {
         event.coords = coords;
         event.clone()
     }
-}
-
-/// The clipboard's HTML, which GPUI's clipboard does not carry (it has text and images).
-fn pasteboard_html() -> Option<String> {
-    use objc2_app_kit::{NSPasteboard, NSPasteboardTypeHTML};
-    let html = NSPasteboard::generalPasteboard().stringForType(unsafe { NSPasteboardTypeHTML })?;
-    Some(html.to_string())
 }
 
 fn utf16_to_byte(s: &str, utf16: usize) -> usize {
@@ -1339,6 +1332,24 @@ mod tests {
         assert!(!images.is_empty());
         assert!(images.iter().all(|&img| doc.get_node(img).unwrap().element_data().unwrap().image_data().is_some()));
         assert!(page.errors.is_empty(), "{:?}", page.errors);
+    }
+
+    #[test]
+    fn only_the_platform_module_names_an_operating_system() {
+        let words = [concat!("obj", "c2"), concat!("target", "_os"), concat!("NSPaste", "board"), concat!("Core", "Text"), concat!("windows", "_sys")];
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut offenders = vec![];
+        for entry in std::fs::read_dir(&src).unwrap().flatten() {
+            let path = entry.path();
+            if path.extension().is_some_and(|e| e == "rs") {
+                let text = std::fs::read_to_string(&path).unwrap();
+                if words.iter().any(|w| text.contains(w)) {
+                    offenders.push(path.file_name().unwrap().to_string_lossy().to_string());
+                }
+            }
+        }
+        offenders.sort();
+        assert!(offenders.is_empty(), "OS-specific code outside src/platform: {offenders:?}");
     }
 
     #[test]

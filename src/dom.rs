@@ -801,7 +801,7 @@ fn http_fetch(id: u32, url: &str, method: &str, headers: &[(String, String)], bo
 
 fn storage_path(key: &str) -> Option<PathBuf> {
     let safe: String = key.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect();
-    Some(std::env::home_dir()?.join(".hui").join("storage").join(format!("{safe}.json")))
+    Some(crate::platform::storage_dir()?.join(format!("{safe}.json")))
 }
 
 fn describe(e: CaughtError) -> String {
@@ -887,7 +887,7 @@ fn bind_host<'js>(
     o.set("openExternal", Function::new(ctx.clone(), |url: String| {
         let safe = ["http://", "https://", "mailto:"].iter().any(|s| url.starts_with(s));
         if safe && !cfg!(test) {
-            let _ = std::process::Command::new("open").arg(&url).spawn();
+            crate::platform::open_url(&url);
         }
         OPENED.with(|o| o.borrow_mut().push(url));
     })?)?;
