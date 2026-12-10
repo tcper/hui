@@ -287,6 +287,10 @@ The npm job signs in with npm trusted publishing, so it needs no token. Each of 
 
 The latest release is **v0.8.0**, on [crates.io](https://crates.io/crates/hui-rs), on [npm](https://www.npmjs.com/package/hui-rs), and as a [GitHub release](https://github.com/tcper/hui/releases/tag/v0.8.0) with prebuilt macOS binaries.
 
+Windows x64 builds and passes the test suite from source (phase 9, step 1), but it has not
+yet been tried on a Windows PC, and notifications, the taskbar badge, rich-text copy and
+`hui bundle` are macOS only for now.
+
 hui is an early experiment. Until 1.0, minor versions may break the API.
 Issues and pull requests are welcome.
 
@@ -294,6 +298,9 @@ Issues and pull requests are welcome.
 
 ### Unreleased
 
+- Windows x64 builds from source and CI runs the tests on Windows. macOS-only code moved into `src/platform`; on Windows, `system-ui` is Segoe UI, `monospace` is Consolas, links open with the default browser, `localStorage` lives in `%APPDATA%\hui\storage`, and `Notification.permission` is `denied` until toasts land.
+- `navigator.platform` and `navigator.userAgentData.platform` name the OS.
+- A picked or dropped file's `name` no longer includes its folder on Windows.
 - Emoji are drawn at their true size. Before, an emoji at text sizes was drawn about a quarter larger than the space it took, so it overlapped its neighbours and the caret. hui now asks Core Text for the emoji at the screen's pixel size, as browsers do.
 - File uploads: `fetch` sends `FormData` as `multipart/form-data` and sends `Blob`, `File`, `ArrayBuffer` and typed arrays as raw bytes, with the matching `Content-Type`. Before, these bodies were sent as JSON text. A file the user picked is streamed from disk.
 - Binary responses: `arrayBuffer()`, `bytes()` and `blob()` on `Response`.
