@@ -84,31 +84,86 @@ enum Request {
 
 thread_local! {
     static QUEUE: RefCell<Vec<Request>> = const { RefCell::new(vec![]) };
+    /// Wakes the task that serves the queue. GPUI draws no frames while the window is
+    /// minimized, so the queue cannot wait for one.
+    static WAKE: RefCell<Option<futures::channel::mpsc::UnboundedSender<()>>> = const { RefCell::new(None) };
+    /// The window's handle, once a frame has drawn it.
+    static HWND_SEEN: std::cell::Cell<Option<isize>> = const { std::cell::Cell::new(None) };
+    /// The badge the page last asked for, until the taskbar has taken it.
+    static BADGE_WANTED: RefCell<Option<Option<String>>> = const { RefCell::new(None) };
+    /// When a refused badge was last retried.
+    static BADGE_TRIED: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
 }
 
 fn queue(request: Request) {
     QUEUE.with(|q| q.borrow_mut().push(request));
+    wake();
 }
 
-/// Sets the AppUserModelID toasts are shown under, and sends clicks back to the page.
-pub fn start(cx: &mut gpui::App, id: &str, name: &str) {
-    cx.set_app_identity(id, name);
-    cx.on_system_notification_response(|response, cx| {
-        crate::notify::tell(response.tag.to_string(), "click");
-        cx.activate(true);
+fn wake() {
+    WAKE.with(|w| {
+        if let Some(tx) = &*w.borrow() {
+            let _ = tx.unbounded_send(());
+        }
     });
 }
 
-/// Does what the page queued: shows and dismisses toasts, and sets the taskbar badge.
-pub fn serve(window: &mut gpui::Window, cx: &mut gpui::App) {
-    for request in QUEUE.with(|q| std::mem::take(&mut *q.borrow_mut())) {
-        match request {
-            Request::Show { tag, title, body } => {
-                cx.show_system_notification(gpui::SystemNotification { tag: tag.into(), title: title.into(), body: body.into(), actions: vec![] })
-            }
-            Request::Dismiss(tag) => cx.dismiss_system_notification(&tag).detach(),
-            Request::Badge(label) => badge::show(window, label.as_deref()),
+/// Sets the AppUserModelID toasts are shown under, sends clicks back to the page and brings
+/// the window forward, and starts the task that serves the queue.
+pub fn start(cx: &mut gpui::App, id: &str, name: &str) {
+    use futures::StreamExt;
+    cx.set_app_identity(id, name);
+    cx.on_system_notification_response(|response, cx| {
+        crate::notify::tell(response.tag.to_string(), "click");
+        if let Some(window) = cx.windows().first() {
+            let _ = window.update(cx, |_, window, _| window.activate_window());
         }
+    });
+    let (tx, mut rx) = futures::channel::mpsc::unbounded();
+    WAKE.with(|w| *w.borrow_mut() = Some(tx));
+    cx.spawn(async move |cx| {
+        while rx.next().await.is_some() {
+            for request in QUEUE.with(|q| std::mem::take(&mut *q.borrow_mut())) {
+                match request {
+                    Request::Show { tag, title, body } => cx.update(|cx| {
+                        cx.show_system_notification(gpui::SystemNotification { tag: tag.into(), title: title.into(), body: body.into(), actions: vec![] })
+                    }),
+                    Request::Dismiss(tag) => cx.update(|cx| cx.dismiss_system_notification(&tag).detach()),
+                    Request::Badge(label) => BADGE_WANTED.with(|b| *b.borrow_mut() = Some(label)),
+                }
+            }
+            // Taskbar calls are COM calls, made here rather than inside a frame.
+            apply_badge();
+        }
+    })
+    .detach();
+    // Anything the page queued while it loaded, before the task existed.
+    wake();
+}
+
+/// Puts the wanted badge on the taskbar if the window is known and the taskbar takes it.
+fn apply_badge() {
+    let Some(label) = BADGE_WANTED.with(|b| b.borrow().clone()) else { return };
+    let Some(hwnd) = HWND_SEEN.with(|h| h.get()) else { return };
+    if badge::show(hwnd, label.as_deref()) {
+        BADGE_WANTED.with(|b| *b.borrow_mut() = None);
+    }
+}
+
+/// Notes the window's handle, and retries a badge the taskbar refused (its button may not
+/// have existed yet) at most twice a second.
+pub fn serve(window: &mut gpui::Window, _cx: &mut gpui::App) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    if HWND_SEEN.with(|h| h.get()).is_none()
+        && let Ok(handle) = HasWindowHandle::window_handle(window)
+        && let RawWindowHandle::Win32(raw) = handle.as_raw()
+    {
+        HWND_SEEN.with(|h| h.set(Some(raw.hwnd.get())));
+    }
+    let due = BADGE_TRIED.with(|t| t.get().is_none_or(|at| at.elapsed() > std::time::Duration::from_millis(500)));
+    if due && BADGE_WANTED.with(|b| b.borrow().is_some()) {
+        BADGE_TRIED.with(|t| t.set(Some(std::time::Instant::now())));
+        wake();
     }
 }
 
@@ -233,7 +288,8 @@ mod badge {
         // SAFETY: the bitmaps outlive CreateIconIndirect, which copies them, and are deleted after.
         unsafe {
             let color = CreateBitmap(SIZE as i32, SIZE as i32, 1, 32, Some(pixels.as_ptr().cast()));
-            let mask = CreateBitmap(SIZE as i32, SIZE as i32, 1, 1, None);
+            let empty = [0u8; SIZE * SIZE / 8];
+            let mask = CreateBitmap(SIZE as i32, SIZE as i32, 1, 1, Some(empty.as_ptr().cast()));
             let info = ICONINFO { fIcon: true.into(), xHotspot: 0, yHotspot: 0, hbmMask: mask, hbmColor: color };
             let icon = CreateIconIndirect(&info).ok();
             let _ = DeleteObject(color.into());
@@ -242,25 +298,29 @@ mod badge {
         }
     }
 
-    /// Puts the badge for `label` on this window's taskbar button, or clears it.
-    pub fn show(window: &gpui::Window, label: Option<&str>) {
-        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-        let Ok(handle) = HasWindowHandle::window_handle(window) else { return };
-        let RawWindowHandle::Win32(raw) = handle.as_raw() else { return };
-        let hwnd = HWND(raw.hwnd.get() as *mut _);
+    /// Puts the badge for `label` on the window's taskbar button, or clears it; `false` if
+    /// the taskbar refused.
+    pub fn show(hwnd: isize, label: Option<&str>) -> bool {
+        let hwnd = HWND(hwnd as *mut _);
         let icon = label.and_then(|l| icon(&badge_text(l)));
-        // SAFETY: COM is initialised on GPUI's main thread, where windows are served; the
-        // previous icon is destroyed only after the taskbar has the new one.
+        // SAFETY: COM is initialised on GPUI's main thread, where this task runs; the previous
+        // icon is destroyed only after the taskbar has the new one.
         unsafe {
-            let Ok(taskbar) = CoCreateInstance::<_, ITaskbarList3>(&TaskbarList, None, CLSCTX_INPROC_SERVER) else { return };
+            let Ok(taskbar) = CoCreateInstance::<_, ITaskbarList3>(&TaskbarList, None, CLSCTX_INPROC_SERVER) else { return false };
             if taskbar.HrInit().is_err() {
-                return;
+                return false;
             }
             let description = HSTRING::from(label.map(|l| format!("{l} unread")).unwrap_or_default());
-            let _ = taskbar.SetOverlayIcon(hwnd, icon.unwrap_or_default(), &description);
+            if taskbar.SetOverlayIcon(hwnd, icon.unwrap_or_default(), &description).is_err() {
+                if let Some(icon) = icon {
+                    let _ = DestroyIcon(icon);
+                }
+                return false;
+            }
             if let Some(old) = SHOWN.replace(icon) {
                 let _ = DestroyIcon(old);
             }
+            true
         }
     }
 }
