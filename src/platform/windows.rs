@@ -13,7 +13,6 @@ pub const MONOSPACE_FONT: &str = "Consolas";
 /// `navigator.platform` and `navigator.userAgentData.platform`.
 pub const NAVIGATOR_PLATFORM: (&str, &str) = ("Win32", "Windows");
 /// The key held for shortcuts such as copy and select all (Ctrl).
-#[cfg(test)]
 pub const ACTION_KEY: keyboard_types::Modifiers = keyboard_types::Modifiers::CONTROL;
 /// Whether `hui bundle` can make an app here.
 pub const CAN_BUNDLE: bool = false;
@@ -21,9 +20,13 @@ pub const CAN_BUNDLE: bool = false;
 /// Where `localStorage` files live: `%APPDATA%\hui\storage`, or the profile folder when
 /// `APPDATA` is unset (a service account).
 pub fn storage_dir() -> Option<PathBuf> {
-    match std::env::var_os("APPDATA") {
+    storage_dir_in(std::env::var_os("APPDATA"), std::env::var_os("USERPROFILE"))
+}
+
+fn storage_dir_in(appdata: Option<std::ffi::OsString>, profile: Option<std::ffi::OsString>) -> Option<PathBuf> {
+    match appdata {
         Some(appdata) => Some(PathBuf::from(appdata).join("hui").join("storage")),
-        None => Some(PathBuf::from(std::env::var_os("USERPROFILE")?).join(".hui").join("storage")),
+        None => Some(PathBuf::from(profile?).join(".hui").join("storage")),
     }
 }
 
@@ -68,18 +71,19 @@ mod tests {
 
     #[test]
     fn storage_lives_in_appdata_and_falls_back_to_the_profile() {
-        // SAFETY: no other test reads APPDATA or USERPROFILE.
-        unsafe { std::env::set_var("APPDATA", r"C:\Users\me\AppData\Roaming") };
-        assert_eq!(storage_dir().unwrap(), PathBuf::from(r"C:\Users\me\AppData\Roaming\hui\storage"));
-        unsafe {
-            std::env::remove_var("APPDATA");
-            std::env::set_var("USERPROFILE", r"C:\Users\me");
-        }
-        assert_eq!(storage_dir().unwrap(), PathBuf::from(r"C:\Users\me\.hui\storage"));
+        let os = |s: &str| Some(std::ffi::OsString::from(s));
+        let profile = os(r"C:\Users\me");
+        assert_eq!(
+            storage_dir_in(os(r"C:\Users\me\AppData\Roaming"), profile.clone()).unwrap(),
+            PathBuf::from(r"C:\Users\me\AppData\Roaming\hui\storage")
+        );
+        assert_eq!(storage_dir_in(None, profile).unwrap(), PathBuf::from(r"C:\Users\me\.hui\storage"));
+        assert_eq!(storage_dir_in(None, None), None);
     }
 
     #[test]
     fn notifications_are_denied_until_windows_can_show_them() {
+        let _sink = crate::notify::TEST_SINK.lock().unwrap_or_else(|e| e.into_inner());
         let (tx, rx) = std::sync::mpsc::channel();
         crate::notify::connect(tx, None);
         request_notification_permission();

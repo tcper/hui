@@ -33,17 +33,20 @@ impl Files {
     }
 }
 
-/// Resolves `name` against the directory of `base`, both relative to the app root.
+/// Resolves `name` against the directory of `base`, both relative to the app root. The
+/// result never leaves the app folder: `\` counts as a separator and a segment with a `:`
+/// (a Windows drive) is dropped, so `C:/…` and `..\..` cannot reach other files.
 pub fn normalize(base: &str, name: &str) -> String {
     let name = name.strip_prefix(BASE_URL).unwrap_or(name);
     let name = name.split(['?', '#']).next().unwrap_or("");
-    let mut parts: Vec<&str> = if name.starts_with('/') {
+    let mut parts: Vec<&str> = if name.starts_with(['/', '\\']) {
         vec![]
     } else {
         base.split('/').collect::<Vec<_>>()[..base.split('/').count().saturating_sub(1)].to_vec()
     };
-    for seg in name.split('/') {
+    for seg in name.split(['/', '\\']) {
         match seg {
+            s if s.contains(':') => {}
             "" | "." => {}
             ".." => {
                 parts.pop();
@@ -170,5 +173,13 @@ mod tests {
         assert_eq!(normalize("src/app.js", "../lib/x.js"), "lib/x.js");
         assert_eq!(normalize("src/app.js", "/assets/i.js"), "assets/i.js");
         assert_eq!(normalize("", "hui://app/assets/index.css?v=2"), "assets/index.css");
+    }
+
+    #[test]
+    fn normalize_keeps_windows_paths_inside_the_app_folder() {
+        assert_eq!(normalize("", "C:/Users/me/.ssh/id_rsa"), "Users/me/.ssh/id_rsa");
+        assert_eq!(normalize("", r"..\..\Users\me\secret.txt"), "Users/me/secret.txt");
+        assert_eq!(normalize("", r"\\server\share\x"), "server/share/x");
+        assert_eq!(normalize("src/app.js", r"img\logo.png"), "src/img/logo.png");
     }
 }

@@ -23,6 +23,10 @@ thread_local! {
     pub static BADGE: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
+/// Held by tests that connect a sink, so they don't take each other's answers.
+#[cfg(test)]
+pub static TEST_SINK: Mutex<()> = Mutex::new(());
+
 pub fn connect(tx: Sender<Inbound>, bell: Bell) {
     *SINK.lock().unwrap() = Some((tx, bell));
 }

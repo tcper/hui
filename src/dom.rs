@@ -2002,6 +2002,7 @@ mod tests {
 
     #[test]
     fn notifications_ask_permission_post_replace_by_tag_and_report_clicks() {
+        let _sink = crate::notify::TEST_SINK.lock().unwrap_or_else(|e| e.into_inner());
         let html = r#"<script>
             window.log = [];
             new Notification("too early").onerror = () => log.push("error before permission");

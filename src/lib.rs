@@ -656,6 +656,11 @@ fn selector(doc: &blitz_dom::BaseDocument, id: blitz_dom::NodeId) -> String {
     s
 }
 
+/// Cmd+V on macOS, Ctrl+V on Windows.
+fn is_paste(k: &Keystroke) -> bool {
+    k.key == "v" && mods(&k.modifiers).contains(platform::ACTION_KEY)
+}
+
 fn mods(m: &Modifiers) -> keyboard_types::Modifiers {
     let mut out = keyboard_types::Modifiers::empty();
     out.set(keyboard_types::Modifiers::SHIFT, m.shift);
@@ -1201,7 +1206,7 @@ impl Render for View {
                     return;
                 }
                 this.send(UiEvent::KeyDown(key_event(k, KeyState::Pressed)), cx);
-                if k.modifiers.platform && k.key == "v" {
+                if is_paste(k) {
                     this.paste(cx);
                 }
             }))
@@ -1335,6 +1340,18 @@ mod tests {
         assert!(!images.is_empty());
         assert!(images.iter().all(|&img| doc.get_node(img).unwrap().element_data().unwrap().image_data().is_some()));
         assert!(page.errors.is_empty(), "{:?}", page.errors);
+    }
+
+    #[test]
+    fn paste_is_the_platforms_action_key_and_v() {
+        use keyboard_types::Modifiers as M;
+        let action = crate::platform::ACTION_KEY;
+        let ks = |m: gpui::Modifiers| gpui::Keystroke { modifiers: m, key: "v".into(), key_char: None };
+        let held = gpui::Modifiers { platform: action.contains(M::META), control: action.contains(M::CONTROL), ..Default::default() };
+        let other = gpui::Modifiers { platform: !held.platform, control: !held.control, ..Default::default() };
+        assert!(super::is_paste(&ks(held)));
+        assert!(!super::is_paste(&ks(other)), "the other modifier is not paste");
+        assert!(!super::is_paste(&ks(gpui::Modifiers::default())));
     }
 
     #[test]
