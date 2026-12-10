@@ -8,7 +8,7 @@
 [![docs.rs](https://img.shields.io/docsrs/hui-rs)](https://docs.rs/hui-rs)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Rust](https://img.shields.io/badge/rust-2024-orange.svg)
-![Platform](https://img.shields.io/badge/platform-macOS-lightgrey.svg)
+![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20(experimental)-lightgrey.svg)
 ![Binary size](https://img.shields.io/badge/binary-~10%20MB-brightgreen.svg)
 ![Status](https://img.shields.io/badge/status-experimental-yellow.svg)
 
@@ -52,6 +52,8 @@ xattr -d com.apple.quarantine hui   # the binary is not signed, so macOS blocks 
 ```
 
 **Or install it with Cargo.** `cargo binstall hui-rs` downloads the same binary. `cargo install hui-rs` compiles it, which takes a few minutes and needs a [Rust toolchain](https://rustup.rs).
+
+**On Windows** (x64, experimental), build it from source: install [Rust](https://rustup.rs) and the Visual Studio Build Tools (the "Desktop development with C++" workload), then run `cargo install hui-rs`, or `cargo run --release --example chat` in a clone of this repository. There is no prebuilt Windows binary or npm package yet, and `hui bundle` makes macOS apps only.
 
 hui is published on crates.io as [`hui-rs`](https://crates.io/crates/hui-rs), because `hui` was taken. The command it installs is `hui`.
 
@@ -151,7 +153,7 @@ document.getElementById("inc").addEventListener("click", () => {
 hui runs the build output of a Vite project (React, Vue, Svelte, or plain TypeScript):
 
 ```sh
-npm i -D hui-rs        # the hui command and its types; installs only the binary for your Mac
+npm i -D hui-rs        # the hui command and its types; installs only the binary for your Mac (macOS only for now)
 npx hui dev            # vite build --watch + a native window that reloads on save
 npx hui run dist       # run the last build
 npx hui bundle         # vite build, then a double-clickable <title>.app
@@ -250,6 +252,11 @@ src/
 ├── prelude.js      The JS-side DOM and web APIs: Node, Element, Event, timers, fetch
 ├── socket.rs       WebSocket and EventSource connections, one thread each
 ├── render.rs       Draws Blitz's boxes and text with GPUI
+├── geometry.rs     Where text sits on screen, for Range rects and caretPositionFromPoint
+├── composer.js     <hui-composer>, the message composer
+├── notify.rs       The Notification API's side of notifications and the app badge
+├── platform/       Everything that differs by OS: macos/ (AppKit, UserNotifications, Core Text emoji)
+│                   and windows.rs (fonts, links, storage, toasts, taskbar badge, HTML paste)
 └── template/       The project that `hui create` writes
 examples/
 ├── login/          A form with every common control, also used as a test
@@ -274,6 +281,8 @@ The Chrome reference images in `tests/visual/chrome` are made with `tests/visual
 
 GPUI is built with its `runtime_shaders` feature, so you do not need Xcode's Metal Toolchain.
 
+On Windows, `cargo test` runs the same suite (CI runs it on every push). `hui shot` and the visual tests are macOS only, because GPUI has no offscreen renderer on Windows. A few checks need a Windows desktop and are skipped on CI; run them with `cargo test -- --ignored`.
+
 ### Releasing
 
 1. Set the version in `Cargo.toml`, rename the changelog's "Unreleased" heading to it, and commit.
@@ -287,9 +296,7 @@ The npm job signs in with npm trusted publishing, so it needs no token. Each of 
 
 The latest release is **v0.8.0**, on [crates.io](https://crates.io/crates/hui-rs), on [npm](https://www.npmjs.com/package/hui-rs), and as a [GitHub release](https://github.com/tcper/hui/releases/tag/v0.8.0) with prebuilt macOS binaries.
 
-Windows x64 builds and passes the test suite from source, with notifications (toasts), the
-taskbar unread badge and HTML paste (phase 9, steps 1 and 2). It has not yet been tried on a
-Windows PC, and `hui bundle` is macOS only for now.
+Windows x64 support is in progress ([phase 9](ROADMAP.md)): it builds from source and passes the test suite on CI, with notifications (toasts), the taskbar unread badge and rich-text paste. It has not yet been tried on a real Windows PC. Prebuilt Windows binaries, npm packages and `hui bundle` for Windows are next.
 
 hui is an early experiment. Until 1.0, minor versions may break the API.
 Issues and pull requests are welcome.
@@ -298,10 +305,16 @@ Issues and pull requests are welcome.
 
 ### Unreleased
 
-- Windows: `Notification` shows toasts through GPUI and a click brings the window forward; `navigator.setAppBadge(n)` puts the count on the taskbar button; pasting from Chrome or Word keeps formatting (the clipboard's "HTML Format").
-- Windows x64 builds from source and CI runs the tests on Windows. macOS-only code moved into `src/platform`; on Windows, `system-ui` is Segoe UI, `monospace` is Consolas, links open with the default browser, `localStorage` lives in `%APPDATA%\hui\storage`, .
+- Windows x64 (experimental, from source). CI builds and tests every push on Windows. The macOS-only code moved into `src/platform`. On Windows:
+  - `system-ui` is Segoe UI and `monospace` is Consolas, as in Chrome.
+  - Shortcuts use Ctrl (copy, paste, select all, the composer's formatting keys).
+  - `Notification` shows toasts, also while the window is minimized, and clicking one brings the window forward.
+  - `navigator.setAppBadge(n)` puts the count on the taskbar button.
+  - Pasting from Chrome or Word keeps formatting.
+  - Links open in the default browser, and `localStorage` lives in `%APPDATA%\hui\storage`.
+  - `hui bundle` refuses with a message; Windows bundles come later.
 - `navigator.platform` and `navigator.userAgentData.platform` name the OS.
-- A picked or dropped file's `name` no longer includes its folder on Windows.
+- App file paths cannot leave the app folder through `\` or a drive letter, so `fetch("C:/...")` cannot read other files on Windows.
 - Emoji are drawn at their true size. Before, an emoji at text sizes was drawn about a quarter larger than the space it took, so it overlapped its neighbours and the caret. hui now asks Core Text for the emoji at the screen's pixel size, as browsers do.
 - File uploads: `fetch` sends `FormData` as `multipart/form-data` and sends `Blob`, `File`, `ArrayBuffer` and typed arrays as raw bytes, with the matching `Content-Type`. Before, these bodies were sent as JSON text. A file the user picked is streamed from disk.
 - Binary responses: `arrayBuffer()`, `bytes()` and `blob()` on `Response`.
@@ -310,6 +323,7 @@ Issues and pull requests are welcome.
 - `URLSearchParams` encodes a space as `+`, as browsers do.
 - Text inputs: a one-line `<input>` centers its text and caret in a taller box, and the caret blinks. It hides when the window is inactive. A selection in an input or textarea (Cmd+A, Shift+arrows, dragging) is now drawn; before, it was invisible.
 - Scrollbars: scrolling elements show a macOS-style overlay thumb while they scroll. It fades out after about 0.7 s, and it can be dragged while it shows. Before, no scrollbar was drawn.
+- `examples/chat`: the toolbar uses matching SVG icons, and shortcut hints say Ctrl on Windows.
 - `examples/chat`: a 📎 button attaches any file (up to 10 MB). The file starts uploading as soon as it is attached, with a progress bar, and the message shows an image or a file card. Set `CHAT_UPLOAD_URL` to upload to another endpoint, such as `https://httpbin.org/anything`.
 
 ### 0.8.0
