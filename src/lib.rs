@@ -623,6 +623,10 @@ struct View {
     focus: FocusHandle,
     reported: usize,
     wake: Option<(Instant, Task<()>)>,
+    /// The focused input's caret (see `render::caret_key`) and when it last moved.
+    caret: Option<(String, Instant)>,
+    /// Redraws the caret when its blink next changes.
+    blink: Option<Task<()>>,
     caches: render::Caches,
     marked: Option<std::ops::Range<usize>>,
     dev: Option<Dev>,
@@ -735,7 +739,7 @@ impl View {
             })
             .detach();
         }
-        View { page, focus, reported: 0, wake: None, caches: Default::default(), marked: None, dev: None, drag: None }
+        View { page, focus, reported: 0, wake: None, caret: None, blink: None, caches: Default::default(), marked: None, dev: None, drag: None }
     }
 
     fn watch(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
@@ -1065,6 +1069,21 @@ impl Render for View {
         let mut boxes = vec![];
         let scroll = doc.viewport_scroll();
         let mut painter = render::Painter::new(&doc, &mut self.caches, &self.page.files);
+        let now = Instant::now();
+        match render::caret_key(&doc) {
+            Some(key) if window.is_window_active() => {
+                if self.caret.as_ref().is_none_or(|(k, _)| *k != key) {
+                    self.caret = Some((key, now));
+                }
+                let (on, next) = render::caret_on(now - self.caret.as_ref().map_or(now, |c| c.1));
+                painter.caret_on = on;
+                self.blink = Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(next).await;
+                    let _ = this.update(cx, |_, cx| cx.notify());
+                }));
+            }
+            _ => (self.caret, self.blink, painter.caret_on) = (None, None, false),
+        }
         painter.paint(doc.root_element().id, -scroll.x as f32, -scroll.y as f32, &mut boxes);
         if painter.fading {
             window.request_animation_frame();

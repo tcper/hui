@@ -300,6 +300,23 @@ pub fn select_options(doc: &BaseDocument, select: NodeId) -> Vec<(usize, String,
     out
 }
 
+/// How long the caret of a text input stays on, then off: the composer's rhythm.
+const BLINK: std::time::Duration = std::time::Duration::from_millis(530);
+
+/// Whether the caret shows `since` it last moved, and how long until that changes.
+pub fn caret_on(since: std::time::Duration) -> (bool, std::time::Duration) {
+    let n = (since.as_millis() / BLINK.as_millis()) as u32;
+    (n.is_multiple_of(2), BLINK * (n + 1) - since)
+}
+
+/// What the focused text input's caret looks like: it changes when the caret moves or the
+/// text changes, which restarts the blink.
+pub fn caret_key(doc: &BaseDocument) -> Option<String> {
+    let id = doc.get_focussed_node_id()?;
+    let input = doc.get_node(id)?.element_data()?.text_input_data()?;
+    Some(format!("{id:?} {:?} {}", input.editor.cursor_geometry(1.5), input.editor.raw_text().len()))
+}
+
 pub struct Painter<'a> {
     doc: &'a BaseDocument,
     caches: &'a mut Caches,
@@ -312,6 +329,8 @@ pub struct Painter<'a> {
     visible: [f32; 4],
     /// Whether a scrollbar drawn this frame is fading out, so another frame is needed.
     pub fading: bool,
+    /// Whether a text input's caret is in the on half of its blink.
+    pub caret_on: bool,
 }
 
 impl<'a> Painter<'a> {
@@ -319,7 +338,7 @@ impl<'a> Painter<'a> {
         let scale = doc.viewport().hidpi_scale;
         let (w, h) = doc.viewport().window_size;
         let visible = [0.0, 0.0, w as f32 / scale, h as f32 / scale];
-        Painter { doc, caches, files, origin: (0.0, 0.0), visible, fading: false }
+        Painter { doc, caches, files, origin: (0.0, 0.0), visible, fading: false, caret_on: true }
     }
 
     /// Whether a node at `x, y` (in the current space) can draw anything visible: its box,
@@ -1015,6 +1034,12 @@ impl Painter<'_> {
             );
         }
 
+        // A one-line input centers its line in a taller box, as browsers do.
+        let input_dy = element
+            .and_then(|e| e.text_input_data())
+            .filter(|_| tag == "input")
+            .and_then(|t| t.editor.try_layout())
+            .map_or(0.0, |layout| ((ch - layout.height() * k) / 2.0).max(0.0));
         if let Some(input) = element.and_then(|e| e.text_input_data()) {
             let placeholder = element.and_then(|e| e.attr(blitz_dom::LocalName::from("placeholder")));
             if let (true, Some(placeholder)) = (input.editor.raw_text().is_empty(), placeholder) {
@@ -1033,14 +1058,15 @@ impl Painter<'_> {
                         .into_any_element(),
                 );
             }
-            if doc.get_focussed_node_id() == Some(node.id)
+            if self.caret_on
+                && doc.get_focussed_node_id() == Some(node.id)
                 && let Some(caret) = input.editor.cursor_geometry(1.5)
             {
                 out.push(
                     div()
                         .absolute()
                         .left(px(cx + caret.x0 as f32 * k))
-                        .top(px(cy + caret.y0 as f32 * k))
+                        .top(px(cy + input_dy + caret.y0 as f32 * k))
                         .w(px(1.5))
                         .h(px(((caret.y1 - caret.y0) as f32 * k).max(1.0)))
                         .bg(color)
@@ -1107,6 +1133,7 @@ impl Painter<'_> {
                 .or_else(|| e.text_input_data().and_then(|t| Some((t.editor.try_layout()?, t.editor.raw_text()))))
         });
         let Some((layout, text)) = text else { return };
+        let cy = cy + input_dy;
         if element.is_some_and(|e| e.inline_layout_data.is_some()) {
             self.inline_backgrounds(node, x, y, out);
         }
@@ -1198,5 +1225,19 @@ impl Painter<'_> {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::caret_on;
+    use std::time::Duration;
+
+    #[test]
+    fn the_caret_blinks_from_on_and_says_when_it_next_changes() {
+        let ms = Duration::from_millis;
+        assert_eq!(caret_on(ms(0)), (true, ms(530)));
+        assert_eq!(caret_on(ms(600)), (false, ms(460)));
+        assert_eq!(caret_on(ms(1100)), (true, ms(490)));
     }
 }
