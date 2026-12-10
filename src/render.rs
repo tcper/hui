@@ -1058,8 +1058,24 @@ impl Painter<'_> {
                         .into_any_element(),
                 );
             }
+            let focused = doc.get_focussed_node_id() == Some(node.id);
+            if focused {
+                for (r, _) in input.editor.selection_geometry() {
+                    out.push(
+                        div()
+                            .absolute()
+                            .left(px(cx + r.x0 as f32 * k))
+                            .top(px(cy + input_dy + r.y0 as f32 * k))
+                            .w(px((r.x1 - r.x0) as f32 * k))
+                            .h(px((r.y1 - r.y0) as f32 * k))
+                            .bg(rgb(0xb4d5fe))
+                            .into_any_element(),
+                    );
+                }
+            }
             if self.caret_on
-                && doc.get_focussed_node_id() == Some(node.id)
+                && focused
+                && input.editor.raw_selection().is_collapsed()
                 && let Some(caret) = input.editor.cursor_geometry(1.5)
             {
                 out.push(

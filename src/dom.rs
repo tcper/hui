@@ -1872,6 +1872,27 @@ mod tests {
         assert!((12..=20).contains(&drawn.len()), "drew {} boxes", drawn.len());
     }
 
+    #[test]
+    fn a_text_field_draws_its_selection() {
+        let mut page = Page::load(r#"<input id="a" value="hello">"#, Files::Embedded(vec![]), "test").unwrap();
+        page.resolve();
+        page.eval("focus", "document.getElementById('a').focus();");
+        page.resolve();
+        let drawn = |page: &Page| {
+            let doc = page.doc.borrow();
+            let mut caches = crate::render::Caches::default();
+            let mut out = vec![];
+            let mut painter = crate::render::Painter::new(&doc, &mut caches, &page.files);
+            painter.caret_on = false;
+            painter.paint(doc.root_element().id, 0.0, 0.0, &mut out);
+            out.len()
+        };
+        let before = drawn(&page);
+        shortcut(&mut page, "a");
+        page.resolve();
+        assert_eq!(drawn(&page), before + 1, "Cmd+A highlights the text");
+    }
+
     pub(super) fn shortcut(page: &mut Page, c: &str) {
         let ev = BlitzKeyEvent {
             key: keyboard_types::Key::Character(c.into()),

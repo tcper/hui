@@ -299,7 +299,7 @@ Issues and pull requests are welcome.
 - `XMLHttpRequest`, with `upload.onprogress`, `responseType` (`text`, `json`, `arraybuffer`, `blob`) and `abort()`.
 - `<img>` loads from `http(s)` URLs. Before, only app files and `data:` URLs loaded.
 - `URLSearchParams` encodes a space as `+`, as browsers do.
-- Text inputs: a one-line `<input>` centers its text and caret in a taller box, and the caret blinks. It hides when the window is inactive.
+- Text inputs: a one-line `<input>` centers its text and caret in a taller box, and the caret blinks. It hides when the window is inactive. A selection in an input or textarea (Cmd+A, Shift+arrows, dragging) is now drawn; before, it was invisible.
 - Scrollbars: scrolling elements show a macOS-style overlay thumb while they scroll. It fades out after about 0.7 s, and it can be dragged while it shows. Before, no scrollbar was drawn.
 - `examples/chat`: a 📎 button attaches any file (up to 10 MB). The file starts uploading as soon as it is attached, with a progress bar, and the message shows an image or a file card. Set `CHAT_UPLOAD_URL` to upload to another endpoint, such as `https://httpbin.org/anything`.
 
