@@ -306,8 +306,10 @@ mod tests {
         let peaks: Vec<u8> = (0..4).map(|c| bytes.iter().skip(c).step_by(4).copied().max().unwrap_or(0)).collect();
         assert!(
             (22..=29).contains(&ink),
-            "the face is {ink} device pixels wide; Chrome draws 26 (bounds {bounds:?}, {} bytes for {w}x{h}, channel peaks {peaks:?})",
-            bytes.len()
+            "the face is {ink} device pixels wide; Chrome draws 26 (bounds {bounds:?}, {} bytes for {w}x{h}, channel peaks {peaks:?}, glyph {glyph_id:?}, Segoe UI Emoji installed: {}, letter bounds {:?})",
+            bytes.len(),
+            ts.all_font_names().iter().any(|n| n == "Segoe UI Emoji"),
+            ts.glyph_raster_bounds(&gpui::RenderGlyphParams { glyph_id: ts.glyph_for_char(font_id, 'A').unwrap_or(glyph_id), is_emoji: false, ..params.clone() }),
         );
     }
 
