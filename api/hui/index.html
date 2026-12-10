@@ -1,0 +1,127 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Write desktop apps in HTML, CSS and JavaScript, drawn natively by GPUI."><title>hui - Rust</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../static.files/rustdoc-203241e4.css"><meta name="rustdoc-vars" data-root-path="../" data-static-root-path="../static.files/" data-current-crate="hui" data-themes="" data-resource-suffix="" data-rustdoc-version="1.100.1 (20ddd0171 2026-11-25)" data-channel="1.100.1" data-search-js="search-b167f383.js" data-stringdex-js="stringdex-b5109af9.js" data-settings-js="settings-170eb4bf.js" ><script src="../static.files/storage-41dd4d93.js"></script><script defer src="../crates.js"></script><script defer src="../static.files/main-1814ead3.js"></script><noscript><link rel="stylesheet" href="../static.files/noscript-9f56287d.css"></noscript><link rel="alternate icon" type="image/png" href="../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../static.files/favicon-044be391.svg"></head><body class="rustdoc mod crate"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><rustdoc-topbar><h2><a href="#">Crate hui</a></h2></rustdoc-topbar><nav class="sidebar"><div class="sidebar-crate"><h2><a href="../hui/index.html">hui</a><span class="version">0.9.0</span></h2></div><div class="sidebar-elems"><ul class="block"><li><a id="all-types" href="all.html">All Items</a></li></ul><section id="rustdoc-toc"><h3><a href="#">Sections</a></h3><ul class="block top-toc"><li><a href="#quick-start" title="Quick start">Quick start</a></li><li><a href="#page-lifecycle" title="Page lifecycle">Page lifecycle</a></li><li><a href="#css" title="CSS">CSS</a></li><li><a href="#javascript" title="JavaScript">JavaScript</a></li><li><a href="#web-apis" title="Web APIs">Web APIs</a></li><li><a href="#calling-rust-from-javascript" title="Calling Rust from JavaScript">Calling Rust from JavaScript</a></li><li><a href="#platforms" title="Platforms">Platforms</a></li></ul><h3><a href="#structs">Crate Items</a></h3><ul class="block"><li><a href="#structs" title="Structs">Structs</a></li><li><a href="#traits" title="Traits">Traits</a></li><li><a href="#functions" title="Functions">Functions</a></li></ul></section><div id="rustdoc-modnav"></div></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><div class="width-limiter"><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><h1>Crate <span>hui</span>&nbsp;<button id="copy-path" title="Copy item path to clipboard">Copy item path</button></h1><rustdoc-toolbar></rustdoc-toolbar><span class="sub-heading"><a class="src" href="../src/hui/lib.rs.html#1-1489">Source</a> </span></div><details class="toggle top-doc" open><summary class="hideme"><span>Expand description</span></summary><div class="docblock"><p>Write desktop apps in HTML, CSS and JavaScript, drawn natively by <a href="https://www.gpui.rs">GPUI</a>.</p>
+<p>hui is not a WebView. It parses the page with <a href="https://github.com/DioxusLabs/blitz">Blitz</a>,
+which computes the CSS cascade with Stylo (Firefox’s style engine) and the layout with
+Taffy and parley. GPUI draws the result. Scripts run in an embedded
+<a href="https://bellard.org/quickjs/">QuickJS</a> engine with a DOM API.</p>
+<h2 id="quick-start"><a class="doc-anchor" href="#quick-start">§</a>Quick start</h2>
+<p>The crate is <code>hui-rs</code> on crates.io and is imported as <code>hui</code>:</p>
+<div class="example-wrap"><pre class="language-sh"><code>cargo add hui-rs</code></pre></div>
+<p>Embed the UI in your binary with <a href="struct.App.html" title="struct hui::App"><code>App</code></a>:</p>
+
+<div class="example-wrap"><pre class="rust rust-example-rendered"><code>hui::App::new(<span class="string">r#"
+    &lt;title&gt;Greeter&lt;/title&gt;
+    &lt;style&gt;
+      body { font-family: system-ui; padding: 24px; }
+      button { padding: 6px 14px; border-radius: 6px; }
+    &lt;/style&gt;
+    &lt;h1 id="greeting"&gt;Hello&lt;/h1&gt;
+    &lt;button id="wave"&gt;Wave&lt;/button&gt;
+    &lt;script src="main.js"&gt;&lt;/script&gt;
+"#</span>)
+.file(<span class="string">"main.js"</span>, <span class="string">r#"
+    document.getElementById("wave").addEventListener("click", () =&gt; {
+      document.getElementById("greeting").textContent = "Hello, hui!";
+    });
+"#</span>)
+.run();</code></pre></div>
+<p>In a real app, keep the files next to your source and use <code>include_str!</code>:</p>
+
+<div class="example-wrap ignore"><a href="#" class="tooltip" title="This example is not tested">ⓘ</a><pre class="rust rust-example-rendered"><code>hui::App::new(<span class="macro">include_str!</span>(<span class="string">"ui/index.html"</span>))
+    .file(<span class="string">"main.js"</span>, <span class="macro">include_str!</span>(<span class="string">"ui/main.js"</span>))
+    .run();</code></pre></div>
+<p>Or load a project folder at runtime with <a href="fn.run.html" title="fn hui::run"><code>run</code></a>, scaffold one with <a href="fn.create.html" title="fn hui::create"><code>create</code></a>, and turn a
+built front end into a double-clickable macOS app with <a href="fn.bundle.html" title="fn hui::bundle"><code>bundle</code></a>.
+The <code>hui</code> command does both: <code>cargo install hui-rs</code>, then <code>hui create myapp</code> and
+<code>hui run myapp</code>. While you work on it, <code>hui dev myapp</code> (<a href="fn.dev.html" title="fn hui::dev"><code>dev</code></a>) reloads the app whenever
+a file changes, and F12 opens an element inspector.</p>
+<h2 id="page-lifecycle"><a class="doc-anchor" href="#page-lifecycle">§</a>Page lifecycle</h2>
+<ol>
+<li>The HTML is parsed and its <code>&lt;style&gt;</code> elements are applied.</li>
+<li>The <code>&lt;title&gt;</code> becomes the window title.</li>
+<li>Scripts run once, in document order: <code>&lt;script src="..."&gt;</code> and inline <code>&lt;script&gt;</code>.</li>
+<li>The page is laid out and drawn. After every input event, styles and layout are
+updated and the page is drawn again.</li>
+</ol>
+<p>A script error does not close the app. It is printed to stderr and shown in a red bar at
+the bottom of the window.</p>
+<h2 id="css"><a class="doc-anchor" href="#css">§</a>CSS</h2>
+<p>Selectors, the cascade, inheritance, custom properties, <code>calc()</code>, units, media queries,
+block, inline, flex and grid layout, and absolute positioning all come from Blitz and
+behave as in a browser.</p>
+<p>Drawn: backgrounds, linear and radial gradients, borders, <code>border-radius</code> (elliptical
+too), <code>box-shadow</code>, <code>outline</code>, <code>opacity</code>, <code>overflow</code> clipping and scrolling, <code>z-index</code>,
+<code>position: fixed</code>, <code>&lt;img&gt;</code> with <code>object-fit</code>, <code>background-image: url()</code>, list markers,
+and text with its font, weight, style, decorations and shadow. <code>transition</code> and
+<code>@keyframes</code> animations run, sampled at the real clock every frame.</p>
+<p>Transforms: <code>translate</code> is exact. <code>rotate</code> and <code>scale</code> turn and scale a box’s background
+color and borders (enough for a CSS spinner), but its text, images and children only
+move with it. A diagonal linear gradient keeps only its first and last stops. Not drawn
+yet: filters, <code>clip-path</code> and masks.</p>
+<h2 id="javascript"><a class="doc-anchor" href="#javascript">§</a>JavaScript</h2>
+<p>Scripts run in QuickJS (ES2023). The DOM API covers what apps use most:</p>
+<div class="table"><table><thead><tr><th>Area</th><th>API</th></tr></thead><tbody>
+<tr><td>Finding</td><td><code>getElementById</code>, <code>querySelector</code>, <code>querySelectorAll</code>, <code>closest</code>, <code>matches</code>, <code>getElementsByTagName</code>, <code>getElementsByClassName</code></td></tr>
+<tr><td>Tree</td><td><code>createElement</code>, <code>createTextNode</code>, <code>createDocumentFragment</code>, <code>appendChild</code>, <code>insertBefore</code>, <code>removeChild</code>, <code>replaceChild</code>, <code>append</code>, <code>prepend</code>, <code>before</code>, <code>after</code>, <code>remove</code>, <code>replaceWith</code>, <code>cloneNode</code></td></tr>
+<tr><td>Navigation</td><td><code>parentNode</code>, <code>children</code>, <code>childNodes</code>, <code>firstChild</code>, <code>nextSibling</code>, <code>nextElementSibling</code>, and the rest</td></tr>
+<tr><td>Content</td><td><code>textContent</code>, <code>innerHTML</code>, <code>outerHTML</code>, <code>insertAdjacentHTML</code></td></tr>
+<tr><td>Attributes</td><td><code>getAttribute</code>, <code>setAttribute</code>, <code>removeAttribute</code>, <code>toggleAttribute</code>, <code>id</code>, <code>className</code>, <code>classList</code>, <code>dataset</code></td></tr>
+<tr><td>Style</td><td><code>el.style.*</code>, <code>style.setProperty</code>, <code>getComputedStyle</code></td></tr>
+<tr><td>Forms</td><td><code>value</code>, <code>checked</code>, <code>focus()</code>, <code>blur()</code>, <code>form</code>, <code>elements</code>, <code>requestSubmit()</code>, <code>reset()</code>, <code>FormData</code>, <code>options</code>, <code>selectedIndex</code>, <code>new Option()</code>, <code>label.control</code></td></tr>
+<tr><td>Layout</td><td><code>getBoundingClientRect</code>, <code>offsetWidth</code>, <code>offsetHeight</code>, <code>clientWidth</code>, <code>clientHeight</code>, <code>ResizeObserver</code>, <code>IntersectionObserver</code></td></tr>
+<tr><td>Scrolling</td><td><code>scrollTop</code>, <code>scrollLeft</code>, <code>scrollHeight</code>, <code>scrollWidth</code>, <code>scrollTo</code>, <code>scrollBy</code>, <code>scrollIntoView</code>, <code>window.scrollY</code>, <code>scroll</code> events</td></tr>
+<tr><td>Network</td><td><code>fetch</code>, <code>XMLHttpRequest</code>, <code>WebSocket</code>, <code>EventSource</code></td></tr>
+<tr><td>Clipboard and files</td><td><code>navigator.clipboard.readText</code>/<code>writeText</code>, <code>paste</code> events with <code>clipboardData</code> (text and images), dropped files in <code>dataTransfer.files</code>, <code>&lt;input type="file"&gt;</code></td></tr>
+<tr><td>System</td><td><code>Notification</code>, <code>navigator.setAppBadge</code>/<code>clearAppBadge</code>, <code>hui.invoke</code></td></tr>
+<tr><td>Text</td><td><code>Range.getClientRects</code>, <code>document.caretPositionFromPoint</code>, <code>&lt;hui-composer&gt;</code> (a Slack-style message composer: <code>value</code>, <code>markdown</code>, <code>toggle</code>, <code>setBlock</code>, <code>complete</code>, and <code>submit</code>, <code>trigger</code> and <code>formatchange</code> events)</td></tr>
+<tr><td>Events</td><td><code>addEventListener</code> with <code>capture</code> and <code>once</code>, <code>removeEventListener</code>, <code>dispatchEvent</code>, <code>preventDefault</code>, <code>stopPropagation</code>, inline <code>on*</code> attributes</td></tr>
+</tbody></table>
+</div>
+<p>Events follow the DOM order: capture from the document down, the target, then bubbling
+up. Clicks follow the browser’s activation order: checkboxes and radios flip first, then
+listeners run, then the default action (submit, reset, label, select), unless prevented.
+A <code>submit</code> event is sent for submit buttons and Enter in a text field; hui never
+navigates away. <code>&lt;select&gt;</code> opens a popup list, and IME input works in text fields. Mouse, pointer, click, double-click, keyboard, <code>input</code>, <code>change</code> (checkboxes and
+radios), focus and blur events are sent. Typing into <code>&lt;input&gt;</code> and <code>&lt;textarea&gt;</code> works.</p>
+<h2 id="web-apis"><a class="doc-anchor" href="#web-apis">§</a>Web APIs</h2><div class="table"><table><thead><tr><th>Area</th><th>API</th></tr></thead><tbody>
+<tr><td>Event loop</td><td><code>setTimeout</code>, <code>setInterval</code>, <code>requestAnimationFrame</code>, <code>queueMicrotask</code>, <code>requestIdleCallback</code>, <code>MessageChannel</code>, promises</td></tr>
+<tr><td>Loading</td><td><code>&lt;script type="module"&gt;</code> with relative <code>import</code>, <code>defer</code>, <code>&lt;link rel="stylesheet"&gt;</code>, <code>DOMContentLoaded</code>, <code>load</code></td></tr>
+<tr><td>Network</td><td><code>fetch</code> for app files (<code>fetch("data.json")</code>) and <code>http(s)</code> URLs, with string, <code>URLSearchParams</code>, <code>Blob</code>/<code>File</code>, <code>ArrayBuffer</code> and <code>FormData</code> (multipart) bodies, and <code>text()</code>, <code>json()</code>, <code>arrayBuffer()</code>, <code>bytes()</code> and <code>blob()</code> responses; <code>XMLHttpRequest</code> with upload progress; <code>Response</code>, <code>Headers</code>; <code>&lt;img&gt;</code> from <code>http(s)</code> URLs</td></tr>
+<tr><td>Storage</td><td><code>localStorage</code> (saved under <code>~/.hui/storage</code>), <code>sessionStorage</code></td></tr>
+<tr><td>Navigation</td><td><code>location.hash</code> with <code>hashchange</code>, <code>history.pushState</code>, <code>popstate</code>, <code>URL</code>, <code>URLSearchParams</code></td></tr>
+<tr><td>Files</td><td><code>&lt;input type="file"&gt;</code> opens the system file picker; <code>input.files</code>, <code>File</code>, <code>Blob</code> (<code>text()</code>, <code>arrayBuffer()</code>, <code>bytes()</code>, <code>slice()</code>), and files in <code>FormData</code>. Scripts can read and upload only the files the user picked; an upload streams a picked file from disk.</td></tr>
+<tr><td>Other</td><td><code>performance.now</code>, <code>TextEncoder</code>, <code>TextDecoder</code>, <code>atob</code>, <code>btoa</code>, <code>structuredClone</code>, <code>matchMedia</code>, <code>navigator</code></td></tr>
+</tbody></table>
+</div>
+<p>Files are served from the app root as <code>hui://app/</code>, so <code>/assets/x.js</code> and <code>./x.js</code> both
+work. Imports must be relative or root paths; bare imports such as <code>import "react"</code>
+need a bundler, as in a browser. Builds from Vite and similar tools load as they are.</p>
+<p>The browser builds of Preact, Vue 3 and React 18 run unchanged: see <code>examples/frameworks</code>
+in the repository.</p>
+<h2 id="calling-rust-from-javascript"><a class="doc-anchor" href="#calling-rust-from-javascript">§</a>Calling Rust from JavaScript</h2>
+<p>Register Rust functions with <a href="struct.App.html#method.command" title="method hui::App::command"><code>App::command</code></a>, and call them from the page with
+<code>hui.invoke</code>. Send events the other way with an <a href="struct.Emitter.html" title="struct hui::Emitter"><code>Emitter</code></a> and <code>hui.on</code>:</p>
+
+<div class="example-wrap"><pre class="rust rust-example-rendered"><code><span class="kw">let </span>app = hui::App::dir(<span class="string">"ui"</span>);
+<span class="kw">let </span>events = app.emitter();
+app.command(<span class="string">"greet"</span>, |name: String| <span class="macro">format!</span>(<span class="string">"Hello, {name}!"</span>))
+    .command(<span class="string">"read"</span>, |path: String| std::fs::read_to_string(path))
+    .command(<span class="string">"work"</span>, <span class="kw">move </span>|steps: u32| {
+        <span class="kw">for </span>done <span class="kw">in </span><span class="number">1</span>..=steps {
+            events.emit(<span class="string">"progress"</span>, (done, steps));
+        }
+        <span class="string">"done"
+    </span>})
+    .run();</code></pre></div><div class="example-wrap"><pre class="language-js"><code>const text = await hui.invoke(&quot;greet&quot;, &quot;Ada&quot;);          // &quot;Hello, Ada!&quot;
+const off = hui.on(&quot;progress&quot;, ([done, of]) =&gt; render(done, of));
+try { await hui.invoke(&quot;read&quot;, &quot;missing.txt&quot;); } catch (e) { e.message }  // the io error</code></pre></div>
+<p>Arguments and results travel as JSON through serde. Each call runs on its own thread
+and the promise settles when it returns, so slow work never blocks the window. See
+<code>examples/native</code> in the repository: <code>cargo run --example native</code>.</p>
+<h2 id="platforms"><a class="doc-anchor" href="#platforms">§</a>Platforms</h2>
+<p>hui is tested on macOS. GPUI also supports Linux and Windows, but hui has not been tested
+there yet.</p>
+<p><a href="fn.run.html" title="fn hui::run"><code>run</code></a> and <a href="struct.App.html#method.run" title="method hui::App::run"><code>App::run</code></a> start the GPUI event loop and block until the window is closed,
+which quits the app. Call them from <code>main</code>, on the main thread.</p>
+</div></details><h2 id="structs" class="section-header">Structs<a href="#structs" class="anchor">§</a></h2><dl class="item-table"><dt><a class="struct" href="struct.App.html" title="struct hui::App">App</a></dt><dd>An app: its page, the Rust commands the page can call, and how it is opened.</dd><dt><a class="struct" href="struct.Emitter.html" title="struct hui::Emitter">Emitter</a></dt><dd>Sends events from Rust to the page, from any thread. JavaScript receives them with
+<code>hui.on(name, data =&gt; ...)</code>. Get one with <a href="struct.App.html#method.emitter" title="method hui::App::emitter"><code>App::emitter</code></a>; it is cheap to clone.</dd><dt><a class="struct" href="struct.Json.html" title="struct hui::Json">Json</a></dt><dd>Returns any <code>Serialize</code> value from a command: <code>Json(my_struct)</code>.</dd></dl><h2 id="traits" class="section-header">Traits<a href="#traits" class="anchor">§</a></h2><dl class="item-table"><dt><a class="trait" href="trait.Reply.html" title="trait hui::Reply">Reply</a></dt><dd>What a command returns to JavaScript.</dd></dl><h2 id="functions" class="section-header">Functions<a href="#functions" class="anchor">§</a></h2><dl class="item-table"><dt><a class="fn" href="fn.bundle.html" title="fn hui::bundle">bundle</a></dt><dd>Makes a macOS app bundle, <code>&lt;title&gt;.app</code>, in <code>out</code> from a built front end in <code>dir</code>.</dd><dt><a class="fn" href="fn.create.html" title="fn hui::create">create</a></dt><dd>Writes the starter <code>index.html</code> and <code>main.js</code> into <code>dir</code>.</dd><dt><a class="fn" href="fn.dev.html" title="fn hui::dev">dev</a></dt><dd>Opens the app in <code>dir</code> like <a href="fn.run.html" title="fn hui::run"><code>run</code></a>, and reloads it whenever a file in <code>dir</code> changes.</dd><dt><a class="fn" href="fn.run.html" title="fn hui::run">run</a></dt><dd>Opens <code>dir/index.html</code> in a window and runs until the window closes.</dd><dt><a class="fn" href="fn.run_bundled.html" title="fn hui::run_bundled">run_<wbr>bundled</a></dt><dd>Runs the app this binary was bundled with by <a href="fn.bundle.html" title="fn hui::bundle"><code>bundle</code></a>, and returns <code>false</code> when it was
+not bundled. The <code>hui</code> command calls it when started with no arguments, as Finder does.</dd></dl></section></div></main></body></html>

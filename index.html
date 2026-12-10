@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hui: HTML, CSS and JS desktop apps, drawn by GPUI</title>
+<meta name="description" content="Write desktop apps in HTML, CSS and JS, drawn natively by GPUI. Real CSS from Stylo, no browser engine.">
+<meta property="og:title" content="hui">
+<meta property="og:description" content="Write desktop apps in HTML, CSS and JS, drawn natively by GPUI. Real CSS from Stylo, no browser engine.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%233355ff'/%3E%3Ctext x='16' y='22' font-family='system-ui,sans-serif' font-size='16' font-weight='800' fill='white' text-anchor='middle'%3Ehui%3C/text%3E%3C/svg%3E">
+<meta property="og:image" content="https://tcper.github.io/hui/screenshot.png">
+<style>
+  :root {
+    --bg: #fbfbfc; --fg: #16181d; --muted: #5d6472; --line: #e5e7ec;
+    --card: #ffffff; --code-bg: #f3f4f7; --accent: #3355ff; --accent-fg: #ffffff;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0e0f13; --fg: #e8eaf0; --muted: #9aa1b0; --line: #262932;
+      --card: #15171d; --code-bg: #1b1e26; --accent: #6b85ff; --accent-fg: #0e0f13;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--fg);
+    font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
+  }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .wrap { max-width: 1040px; margin: 0 auto; padding: 0 20px; }
+  nav { display: flex; align-items: center; justify-content: space-between; padding: 20px 0; }
+  nav .brand { font-weight: 800; font-size: 20px; color: var(--fg); letter-spacing: -0.02em; }
+  nav .links { display: flex; gap: 22px; font-size: 15px; }
+  nav .links a { color: var(--muted); }
+  nav .links a:hover { color: var(--fg); text-decoration: none; }
+
+  .hero { text-align: center; padding: 56px 0 32px; }
+  .hero h1 { font-size: clamp(36px, 6vw, 60px); line-height: 1.08; letter-spacing: -0.035em; margin: 0 0 18px; }
+  .hero h1 em { font-style: normal; color: var(--accent); }
+  .hero p { font-size: 19px; color: var(--muted); max-width: 640px; margin: 0 auto 28px; }
+  .cta { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+  .btn { display: inline-block; padding: 11px 20px; border-radius: 10px; font-weight: 600; font-size: 15px; border: 1px solid var(--line); color: var(--fg); background: var(--card); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+  .btn:hover { text-decoration: none; filter: brightness(1.05); }
+  .install { margin: 26px auto 0; display: inline-flex; align-items: center; gap: 12px; font: 15px var(--mono); background: var(--code-bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; }
+  .install button { font: 13px inherit; border: 1px solid var(--line); background: var(--card); color: var(--muted); border-radius: 6px; padding: 3px 9px; cursor: pointer; }
+
+  .shot { margin: 44px auto 0; max-width: 570px; border-radius: 14px; overflow: hidden; border: 1px solid var(--line); box-shadow: 0 24px 60px -24px rgba(20, 30, 60, 0.35); }
+  .shot img { display: block; width: 100%; height: auto; }
+  .gallery { display: grid; grid-template-columns: 3fr 2fr; gap: 20px; align-items: start; }
+  .gallery img { width: 100%; height: auto; border-radius: 12px; border: 1px solid var(--line); }
+  @media (max-width: 640px) { .gallery { grid-template-columns: 1fr; } }
+
+  section { padding: 64px 0 8px; }
+  h2 { font-size: 30px; letter-spacing: -0.02em; margin: 0 0 8px; }
+  .lead { color: var(--muted); margin: 0 0 28px; max-width: 680px; }
+
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 16px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 20px; }
+  .card h3 { margin: 0 0 6px; font-size: 17px; }
+  .card p { margin: 0; color: var(--muted); font-size: 15px; }
+  .stat { font-size: 30px; font-weight: 800; letter-spacing: -0.02em; color: var(--accent); }
+
+  .code2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+  .file { background: var(--code-bg); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; min-width: 0; }
+  .file .name { font: 13px var(--mono); color: var(--muted); padding: 10px 16px; border-bottom: 1px solid var(--line); }
+  pre { margin: 0; padding: 16px; overflow-x: auto; font: 13.5px/1.6 var(--mono); }
+  .k { color: #c2410c; } .s { color: #15803d; } .t { color: #2563eb; } .c { color: var(--muted); }
+  @media (prefers-color-scheme: dark) { .k { color: #fb923c; } .s { color: #4ade80; } .t { color: #7aa2ff; } }
+
+  table { width: 100%; border-collapse: collapse; font-size: 15px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  th, td { text-align: left; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 600; font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; }
+  tr:last-child td { border-bottom: 0; }
+  td.hi { font-weight: 700; color: var(--accent); }
+  .table-scroll { overflow-x: auto; border-radius: 12px; }
+
+  .flow { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: center; font: 14px var(--mono); }
+  .flow span.box { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; }
+  .flow span.arrow { color: var(--muted); }
+
+  footer { padding: 64px 0 40px; color: var(--muted); font-size: 14px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+  @media (max-width: 560px) { nav .links { gap: 14px; } nav .links .opt { display: none; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <nav>
+    <a class="brand" href="./">hui</a>
+    <div class="links">
+      <a href="#quick-start">Quick start</a>
+      <a href="api/hui/">API docs</a>
+      <a class="opt" href="https://crates.io/crates/hui-rs">crates.io</a>
+      <a href="https://github.com/tcper/hui">GitHub</a>
+    </div>
+  </nav>
+
+  <header class="hero">
+    <h1>Desktop apps in HTML, CSS&nbsp;and&nbsp;JS.<br><em>No browser inside.</em></h1>
+    <p>hui styles and lays out your page with real CSS from Firefox's Stylo engine, draws it with GPUI, the GPU-accelerated UI toolkit behind Zed, and runs your JavaScript in an embedded QuickJS engine with a real DOM.</p>
+    <div class="cta">
+      <a class="btn primary" href="#quick-start">Get started</a>
+      <a class="btn" href="api/hui/">Read the docs</a>
+    </div>
+    <div class="install"><span>$ cargo install hui-rs</span><button type="button" id="copy" aria-label="Copy install command">Copy</button></div>
+    <div class="shot"><img src="screenshot.png" alt="The todo example: a card with a text input, three todos with checkboxes and a filter bar" width="1140" height="720"></div>
+  </header>
+
+  <section>
+    <div class="grid">
+      <div class="card"><div class="stat">~10 MB</div><h3>One small binary</h3><p>The CSS engine, the renderer, the JS engine and your app. No WebView, no Chromium.</p></div>
+      <div class="card"><div class="stat">GPU</div><h3>Native rendering</h3><p>Drawn by GPUI with Metal on macOS. It looks the same everywhere, because there is one renderer.</p></div>
+      <div class="card"><div class="stat">CSS</div><h3>Real CSS and DOM</h3><p>Selectors, the cascade, flex and grid from Stylo and Taffy. <code>querySelector</code>, <code>classList</code> and event bubbling work as you expect.</p></div>
+      <div class="card"><div class="stat">Rust</div><h3>Embed it</h3><p>Use hui as a library and compile your UI into your own binary with <code>include_str!</code>.</p></div>
+    </div>
+  </section>
+
+  <section id="quick-start">
+    <h2>Quick start</h2>
+    <p class="lead">Download <code>hui</code> for your Mac from the <a href="https://github.com/tcper/hui/releases/latest">latest release</a> (<code>aarch64</code> for Apple silicon, <code>x86_64</code> for Intel). No Rust needed. The archive includes the examples.</p>
+    <div class="file"><div class="name">terminal</div><pre>tar xzf hui-rs-*.tar.gz &amp;&amp; cd hui-rs-*/
+xattr -d com.apple.quarantine hui   # not signed yet
+./hui run examples/showcase
+./hui create myapp &amp;&amp; ./hui run myapp</pre></div>
+    <p class="lead">Or <code>cargo binstall hui-rs</code> for the same binary, or <code>cargo install hui-rs</code> to compile it with a <a href="https://rustup.rs">Rust toolchain</a>.</p>
+  </section>
+
+  <section>
+    <h2>What it draws</h2>
+    <p class="lead">Real <code>hui</code> windows, rendered offscreen with <code>hui shot</code>: <code>examples/showcase</code> and <code>examples/login</code>.</p>
+    <div class="gallery">
+      <img src="showcase.png" alt="The showcase example: a header with links, a three-column grid of cards with styled text, a list, a wide card with an orange circle, and two buttons" width="1520" height="1120">
+      <img src="login.png" alt="The login example: email, masked password, role select, plan radios, a remember-me checkbox, a bio and an experience slider" width="634" height="900">
+    </div>
+  </section>
+
+  <section>
+    <h2>Two files. One window.</h2>
+    <p class="lead"><code>hui create</code> writes these. The <code>&lt;title&gt;</code> becomes the window title, and scripts run in document order.</p>
+    <div class="code2">
+      <div class="file"><div class="name">index.html</div><pre><span class="t">&lt;title&gt;</span>Hello hui<span class="t">&lt;/title&gt;</span>
+<span class="t">&lt;style&gt;</span>
+  .counter { <span class="k">display</span>: flex; <span class="k">gap</span>: 12px; }
+  #count { <span class="k">font-weight</span>: 700; }
+  button:hover { <span class="k">background</span>: #2443e0; }
+<span class="t">&lt;/style&gt;</span>
+<span class="t">&lt;div</span> class=<span class="s">"counter"</span><span class="t">&gt;</span>
+  <span class="t">&lt;span&gt;</span>Count:<span class="t">&lt;/span&gt;</span>
+  <span class="t">&lt;span</span> id=<span class="s">"count"</span><span class="t">&gt;</span>0<span class="t">&lt;/span&gt;</span>
+<span class="t">&lt;/div&gt;</span>
+<span class="t">&lt;button</span> id=<span class="s">"inc"</span><span class="t">&gt;</span>+1<span class="t">&lt;/button&gt;</span>
+<span class="t">&lt;script</span> src=<span class="s">"main.js"</span><span class="t">&gt;&lt;/script&gt;</span></pre></div>
+      <div class="file"><div class="name">main.js</div><pre><span class="k">let</span> count = 0;
+<span class="k">const</span> el = document.getElementById(<span class="s">"count"</span>);
+
+document
+  .getElementById(<span class="s">"inc"</span>)
+  .addEventListener(<span class="s">"click"</span>, () =&gt; {
+    count++;
+    el.textContent = count;
+  });</pre></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Or embed it in your Rust app</h2>
+    <p class="lead">Ship a single executable with the UI compiled in. The crate is <code>hui-rs</code> and is imported as <code>hui</code>.</p>
+    <div class="code2">
+      <div class="file"><div class="name">terminal</div><pre>cargo add hui-rs</pre></div>
+      <div class="file"><div class="name">src/main.rs</div><pre><span class="k">fn</span> main() {
+    hui::App::new(<span class="k">include_str!</span>(<span class="s">"ui/index.html"</span>))
+        .file(<span class="s">"main.js"</span>, <span class="k">include_str!</span>(<span class="s">"ui/main.js"</span>))
+        .run();
+}</pre></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>How it works</h2>
+    <p class="lead">Blitz parses, styles and lays out the page. JavaScript changes the DOM. GPUI draws every box and line of text that Blitz computed.</p>
+    <div class="flow">
+      <span class="box">index.html</span><span class="arrow">→</span>
+      <span class="box">Stylo cascade</span><span class="arrow">→</span>
+      <span class="box">Taffy + parley layout</span><span class="arrow">→</span>
+      <span class="box">GPUI</span>
+    </div>
+    <div class="flow" style="margin-top:12px">
+      <span class="box">main.js</span><span class="arrow">↔ QuickJS ↔</span>
+      <span class="box">DOM</span><span class="arrow">← click</span>
+    </div>
+  </section>
+
+  <section>
+    <h2>How it compares</h2>
+    <p class="lead">hui is not a browser and does not run websites. It is for small apps that you want to describe with HTML, without shipping a web engine.</p>
+    <div class="table-scroll"><table>
+      <tr><th></th><th>Electron</th><th>Tauri</th><th>hui</th></tr>
+      <tr><td>Renderer</td><td>Bundled Chromium</td><td>System WebView</td><td class="hi">GPUI (native, GPU)</td></tr>
+      <tr><td>JS engine</td><td>V8</td><td>The WebView's</td><td class="hi">QuickJS (embedded)</td></tr>
+      <tr><td>CSS engine</td><td>Chromium</td><td>The WebView's</td><td class="hi">Stylo (from Firefox)</td></tr>
+      <tr><td>Hello-world size</td><td>~100 MB+</td><td>~2–10 MB</td><td class="hi">~10 MB</td></tr>
+      <tr><td>Same look on every OS</td><td>Yes</td><td>No</td><td class="hi">Yes</td></tr>
+      <tr><td>Runs real websites</td><td>Yes</td><td>Yes</td><td class="hi">No, by design</td></tr>
+    </table></div>
+  </section>
+
+  <section>
+    <h2>Status</h2>
+    <p class="lead">hui is an early experiment, tested on macOS. Real CSS layout, a DOM with event bubbling, text input, timers, promises, ES modules, <code>fetch</code> and <code>localStorage</code> work today, and Preact, Vue and React run unchanged. Next: more form controls, gradients, shadows, images and scrolling. See the <a href="api/hui/">API docs</a> and the <a href="https://github.com/tcper/hui/blob/main/ROADMAP.md">roadmap</a>.</p>
+  </section>
+
+  <footer>
+    <span>MIT licensed · Built on <a href="https://www.gpui.rs">GPUI</a> and <a href="https://bellard.org/quickjs/">QuickJS</a></span>
+    <span><a href="https://github.com/tcper/hui">GitHub</a> · <a href="https://crates.io/crates/hui-rs">crates.io</a> · <a href="api/hui/">API docs</a></span>
+  </footer>
+</div>
+<script>
+  document.getElementById("copy").addEventListener("click", async (e) => {
+    try {
+      await navigator.clipboard.writeText("cargo install hui-rs");
+      e.target.textContent = "Copied";
+    } catch {
+      e.target.textContent = "Select and copy";
+    }
+    setTimeout(() => (e.target.textContent = "Copy"), 1500);
+  });
+</script>
+</body>
+</html>
