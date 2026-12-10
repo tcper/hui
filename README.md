@@ -294,7 +294,7 @@ The npm job signs in with npm trusted publishing, so it needs no token. Each of 
 
 ## Status
 
-The latest release is **v0.8.0**, on [crates.io](https://crates.io/crates/hui-rs), on [npm](https://www.npmjs.com/package/hui-rs), and as a [GitHub release](https://github.com/tcper/hui/releases/tag/v0.8.0) with prebuilt macOS binaries.
+The latest release is **v0.9.0**, on [crates.io](https://crates.io/crates/hui-rs), on [npm](https://www.npmjs.com/package/hui-rs), and as a [GitHub release](https://github.com/tcper/hui/releases/tag/v0.9.0) with prebuilt macOS binaries.
 
 Windows x64 support is in progress ([phase 9](ROADMAP.md)): it builds from source and passes the test suite on CI, with notifications (toasts), the taskbar unread badge and rich-text paste. It has not yet been tried on a real Windows PC. Prebuilt Windows binaries, npm packages and `hui bundle` for Windows are next.
 
@@ -303,7 +303,7 @@ Issues and pull requests are welcome.
 
 ## Changelog
 
-### Unreleased
+### 0.9.0
 
 - Selected page text is highlighted. Before, dragging across text selected it (Cmd+C copied it) but drew nothing.
 - Inline backgrounds and borders (inline `code`, highlighted mentions) cover the text, not the whole line height, as in browsers.
