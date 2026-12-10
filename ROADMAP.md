@@ -334,7 +334,7 @@ Result: `<hui-composer>`, a message composer in the style of Slack's, built into
 Instead of general `contenteditable`, which would have let editors like Lexical and TipTap run,
 hui owns one composer scoped to chat. Its model and editing are JavaScript (`src/composer.js`).
 Rust adds text geometry, exposed as the standard `Range.getClientRects()` and
-`document.caretPositionFromPoint()`, so that work also counts toward phase 9.
+`document.caretPositionFromPoint()`, so that work also counts toward phase 12.
 
 Found on the way:
 - macOS text services saw an empty text field.
@@ -343,7 +343,58 @@ Found on the way:
 Not checked in a real window: input methods, the accent menu and dictation. They are tested
 headless with simulated events.
 
-## Phase 9: canvas
+## Phase 9: Windows
+
+The design is `design/2026-12-10-windows.md`.
+
+Goal: the same app folder runs on Windows 10 and 11 on x64 as it does on macOS.
+GPUI already has a Windows backend; what ties hui to macOS is its native calls and the `.app`
+packaging. They move into one `platform` module with a file per OS.
+
+1. Builds and runs: macOS code moves to `platform/macos.rs`, the `objc2` crates become
+   macOS-only, Windows gets fonts (`Segoe UI`, `Cascadia Mono`), `open_url` and storage, and a
+   `windows-latest` CI job runs the tests.
+2. Native parts: toast notifications that focus the window when clicked, the taskbar unread
+   badge, rich-text copy and paste, and a check of emoji size under DirectWrite.
+3. Shipping: `hui bundle` makes a folder with `<title>.exe`, a release build for x64,
+   and a `win32-x64` npm package.
+
+Exit: the chat example's scripted test passes on Windows CI, a mention raises a toast on a
+Windows 11 PC, and `npx hui create demo && npx hui run` works there. macOS tests and visual
+tests are unchanged.
+
+GPUI 0.3.16 has no offscreen renderer on Windows, so `hui shot` and the Chrome screenshot
+tests stay macOS-only; a Windows test compares layout positions with Chrome on Windows instead.
+
+Not in scope: Linux, Windows on arm64, calls on Windows (phase 10 is macOS first), code
+signing, installers (MSI, MSIX), the Microsoft Store and auto-update.
+
+## Phase 10: calls
+
+The design is `design/2026-12-10-calls.md`.
+
+Goal: huddles in a Slack-style client. Ordinary web call code runs unchanged: `getUserMedia`,
+`getDisplayMedia`, `enumerateDevices`, `RTCPeerConnection` with data channels, and `<audio>`
+and `<video>` with `srcObject`. The engine is Google's libwebrtc through LiveKit's `libwebrtc`
+crate, with macOS echo cancellation. The camera comes from AVFoundation.
+
+1. Audio huddles: the microphone, peer connections, remote audio, output device choice, and a
+   one-to-one voice huddle in `examples/chat`.
+2. Video and screen sharing: the camera, `getDisplayMedia` (ScreenCaptureKit, macOS 12.3+), and
+   `<video>` drawing with `object-fit`, repainting only its own box for each frame.
+3. Voice clips: `MediaRecorder` (`audio/mp4`) and `<audio src>` playback.
+
+Exit: `livekit-client` joins a room on a local `livekit-server --dev` with its default options,
+publishes the microphone, camera and screen, and receives other participants. CI runs loopback
+calls between two pages with fake devices (`HUI_FAKE_MEDIA=1`).
+
+Media sits behind the `media` Cargo feature: off by default in the crate, on in the prebuilt
+`hui` binary and the npm packages.
+
+Not in scope: Web Audio, WebCodecs, end-to-end encryption, `<video src>` files, Windows and
+Linux.
+
+## Phase 11: canvas
 
 Goal: `<canvas>` shows content. Rust code draws into it with anyrender, and pages draw into
 it with the web's 2D API, so charts, diagrams, signatures and small animations work.
@@ -383,7 +434,7 @@ Not in scope:
 - **WebGL and WebGPU.**
 - **`OffscreenCanvas` and canvases in workers.**
 
-## Phase 10: contenteditable and web editors (later)
+## Phase 12: contenteditable and web editors (later)
 
 Goal: rich text editors from the web (Lexical, TipTap) run in hui.
 
