@@ -45,8 +45,33 @@ pub fn open_url(url: &str) {
     }
 }
 
+/// The clipboard's "HTML Format" entry, if it has one.
 pub fn clipboard_html() -> Option<String> {
-    None
+    use windows::Win32::Foundation::HGLOBAL;
+    use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard, RegisterClipboardFormatW};
+    use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+    // SAFETY: the clipboard is opened and closed on this thread; the locked memory is read
+    // only within its reported size and unlocked before the clipboard closes.
+    unsafe {
+        let format = RegisterClipboardFormatW(windows::core::w!("HTML Format"));
+        if format == 0 || OpenClipboard(None).is_err() {
+            return None;
+        }
+        let html = GetClipboardData(format).ok().and_then(|handle| {
+            let global = HGLOBAL(handle.0);
+            let ptr = GlobalLock(global) as *const u8;
+            if ptr.is_null() {
+                return None;
+            }
+            let bytes = std::slice::from_raw_parts(ptr, GlobalSize(global));
+            let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+            let html = crate::platform::cf_html(&bytes[..end]);
+            let _ = GlobalUnlock(global);
+            html
+        });
+        let _ = CloseClipboard();
+        html
+    }
 }
 
 /// What the page asked of the notification center and the taskbar, for the window to do.
@@ -74,15 +99,15 @@ pub fn start(cx: &mut gpui::App, id: &str, name: &str) {
     });
 }
 
-/// Does what the page queued: shows and dismisses toasts.
-pub fn serve(_window: &mut gpui::Window, cx: &mut gpui::App) {
+/// Does what the page queued: shows and dismisses toasts, and sets the taskbar badge.
+pub fn serve(window: &mut gpui::Window, cx: &mut gpui::App) {
     for request in QUEUE.with(|q| std::mem::take(&mut *q.borrow_mut())) {
         match request {
             Request::Show { tag, title, body } => {
                 cx.show_system_notification(gpui::SystemNotification { tag: tag.into(), title: title.into(), body: body.into(), actions: vec![] })
             }
             Request::Dismiss(tag) => cx.dismiss_system_notification(&tag).detach(),
-            Request::Badge(_) => {}
+            Request::Badge(label) => badge::show(window, label.as_deref()),
         }
     }
 }
@@ -112,8 +137,137 @@ pub fn rasterize_emoji(_font: &str, _glyph: u16, _size: f32) -> Option<EmojiRast
     None
 }
 
+/// The unread count as an overlay on the taskbar button: a red circle with white text.
+mod badge {
+    use std::cell::Cell;
+
+    use windows::Win32::Foundation::{HWND, RECT};
+    use windows::Win32::Graphics::Gdi::*;
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
+    use windows::Win32::UI::Shell::{ITaskbarList3, TaskbarList};
+    use windows::Win32::UI::WindowsAndMessaging::{CreateIconIndirect, DestroyIcon, HICON, ICONINFO};
+    use windows::core::HSTRING;
+
+    const SIZE: usize = 32;
+
+    thread_local! {
+        /// The icon now on the taskbar, destroyed when it is replaced.
+        static SHOWN: Cell<Option<HICON>> = const { Cell::new(None) };
+    }
+
+    /// What fits in the icon: one or two characters, `99+` beyond that, nothing for a dot.
+    pub fn badge_text(label: &str) -> String {
+        match label.chars().count() {
+            _ if label == "•" => String::new(),
+            0..=2 => label.to_string(),
+            _ => "99+".to_string(),
+        }
+    }
+
+    /// The badge as 32x32 BGRA pixels with straight alpha.
+    pub fn badge_pixels(text: &str) -> Option<Vec<u8>> {
+        let text = gdi_text(text)?;
+        let mut out = vec![0u8; SIZE * SIZE * 4];
+        let r = SIZE as f32 / 2.0;
+        for y in 0..SIZE {
+            for x in 0..SIZE {
+                let d = ((x as f32 + 0.5 - r).powi(2) + (y as f32 + 0.5 - r).powi(2)).sqrt();
+                let cover = (r - d + 0.5).clamp(0.0, 1.0);
+                let t = text[y * SIZE + x] as f32 / 255.0;
+                let mix = |red: u8| (red as f32 * (1.0 - t) + 255.0 * t).round() as u8;
+                out[(y * SIZE + x) * 4..][..4].copy_from_slice(&[mix(0x5A), mix(0x1E), mix(0xE0), (cover * 255.0).round() as u8]);
+            }
+        }
+        Some(out)
+    }
+
+    /// How much white text covers each pixel (0-255), drawn by GDI in bold Segoe UI.
+    fn gdi_text(text: &str) -> Option<Vec<u8>> {
+        let mut coverage = vec![0u8; SIZE * SIZE];
+        if text.is_empty() {
+            return Some(coverage);
+        }
+        // SAFETY: every GDI object made here is selected out and deleted before returning,
+        // and the DIB's bits are read only while the bitmap is alive.
+        unsafe {
+            let dc = CreateCompatibleDC(None);
+            let info = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: SIZE as i32,
+                    biHeight: -(SIZE as i32),
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut bits = std::ptr::null_mut();
+            let bitmap = CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0).ok()?;
+            let old_bitmap = SelectObject(dc, bitmap.into());
+            let height = if text.chars().count() > 2 { -13 } else { -20 };
+            let font = CreateFontW(height, 0, 0, 0, FW_BOLD.0 as i32, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, 0, windows::core::w!("Segoe UI"));
+            let old_font = SelectObject(dc, font.into());
+            SetTextColor(dc, windows::Win32::Foundation::COLORREF(0x00FF_FFFF));
+            SetBkMode(dc, TRANSPARENT);
+            let mut wide: Vec<u16> = text.encode_utf16().collect();
+            let mut rect = RECT { left: 0, top: 0, right: SIZE as i32, bottom: SIZE as i32 };
+            DrawTextW(dc, &mut wide, &mut rect, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            let _ = GdiFlush();
+            let pixels = std::slice::from_raw_parts(bits as *const u8, SIZE * SIZE * 4);
+            for (i, c) in coverage.iter_mut().enumerate() {
+                *c = pixels[i * 4..][..3].iter().copied().max().unwrap_or(0);
+            }
+            SelectObject(dc, old_font);
+            SelectObject(dc, old_bitmap);
+            let _ = DeleteObject(font.into());
+            let _ = DeleteObject(bitmap.into());
+            let _ = DeleteDC(dc);
+        }
+        Some(coverage)
+    }
+
+    fn icon(text: &str) -> Option<HICON> {
+        let pixels = badge_pixels(text)?;
+        // SAFETY: the bitmaps outlive CreateIconIndirect, which copies them, and are deleted after.
+        unsafe {
+            let color = CreateBitmap(SIZE as i32, SIZE as i32, 1, 32, Some(pixels.as_ptr().cast()));
+            let mask = CreateBitmap(SIZE as i32, SIZE as i32, 1, 1, None);
+            let info = ICONINFO { fIcon: true.into(), xHotspot: 0, yHotspot: 0, hbmMask: mask, hbmColor: color };
+            let icon = CreateIconIndirect(&info).ok();
+            let _ = DeleteObject(color.into());
+            let _ = DeleteObject(mask.into());
+            icon
+        }
+    }
+
+    /// Puts the badge for `label` on this window's taskbar button, or clears it.
+    pub fn show(window: &gpui::Window, label: Option<&str>) {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        let Ok(handle) = window.window_handle() else { return };
+        let RawWindowHandle::Win32(raw) = handle.as_raw() else { return };
+        let hwnd = HWND(raw.hwnd.get() as *mut _);
+        let icon = label.and_then(|l| icon(&badge_text(l)));
+        // SAFETY: COM is initialised on GPUI's main thread, where windows are served; the
+        // previous icon is destroyed only after the taskbar has the new one.
+        unsafe {
+            let Ok(taskbar) = CoCreateInstance::<_, ITaskbarList3>(&TaskbarList, None, CLSCTX_INPROC_SERVER) else { return };
+            if taskbar.HrInit().is_err() {
+                return;
+            }
+            let description = HSTRING::from(label.map(|l| format!("{l} unread")).unwrap_or_default());
+            let _ = taskbar.SetOverlayIcon(hwnd, icon.unwrap_or_default(), &description);
+            if let Some(old) = SHOWN.replace(icon) {
+                let _ = DestroyIcon(old);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::badge::{badge_pixels, badge_text};
     use super::*;
 
     #[test]

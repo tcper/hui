@@ -2775,6 +2775,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "objc2-user-notifications",
  "parley",
+ "raw-window-handle",
  "resvg 0.50.0",
  "rquickjs",
  "serde",
@@ -2785,6 +2786,7 @@ dependencies = [
  "taffy",
  "tungstenite",
  "ureq",
+ "windows 0.62.2",
  "windows-sys 0.61.2",
 ]
 
