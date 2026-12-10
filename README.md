@@ -285,14 +285,14 @@ The npm job signs in with npm trusted publishing, so it needs no token. Each of 
 
 ## Status
 
-The latest release is **v0.7.0**, on [crates.io](https://crates.io/crates/hui-rs), on [npm](https://www.npmjs.com/package/hui-rs), and as a [GitHub release](https://github.com/tcper/hui/releases/tag/v0.7.0) with prebuilt macOS binaries.
+The latest release is **v0.8.0**, on [crates.io](https://crates.io/crates/hui-rs), on [npm](https://www.npmjs.com/package/hui-rs), and as a [GitHub release](https://github.com/tcper/hui/releases/tag/v0.8.0) with prebuilt macOS binaries.
 
 hui is an early experiment. Until 1.0, minor versions may break the API.
 Issues and pull requests are welcome.
 
 ## Changelog
 
-### Unreleased
+### 0.8.0
 
 - `<hui-composer>`, a message composer in the style of Slack's, built into hui:
   - **Formatting:** bold, italic, strike, inline code, links, bulleted and numbered lists (with indent), quotes and code blocks, from a toolbar, Slack's shortcuts or markdown typed as you go (`*bold*`, `- `, `> `, three backticks).
