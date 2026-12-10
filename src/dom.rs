@@ -1633,6 +1633,53 @@ mod tests {
     }
 
     #[test]
+    fn dragging_a_scrollbar_thumb_scrolls_its_container() {
+        let html = r#"<body style="margin:0">
+            <div id="box" style="width:200px; height:100px; overflow:auto"><div style="height:400px">tall</div></div></body>"#;
+        let mut page = Page::load(html, Files::Embedded(vec![]), "test").unwrap();
+        page.resolve();
+        let ev = |y: f32, buttons| BlitzPointerEvent {
+            id: BlitzPointerId::MOUSE,
+            is_primary: true,
+            coords: PointerCoords { page_x: 193.0, page_y: y, screen_x: 193.0, screen_y: y, client_x: 193.0, client_y: y },
+            button: MouseEventButton::Main,
+            buttons,
+            mods: Default::default(),
+            details: PointerDetails::default(),
+            element: Default::default(),
+            active_pointers: Default::default(),
+        };
+        let wheel = |page: &mut Page, dy| {
+            page.handle(UiEvent::Wheel(blitz_traits::events::BlitzWheelEvent {
+                delta: blitz_traits::events::BlitzWheelDelta::Pixels(0.0, dy),
+                phase: Default::default(),
+                source: Default::default(),
+                coords: ev(50.0, MouseEventButtons::None).coords,
+                buttons: MouseEventButtons::None,
+                mods: Default::default(),
+                element: Default::default(),
+            }))
+        };
+        page.handle(UiEvent::PointerMove(ev(50.0, MouseEventButtons::None)));
+        page.handle(UiEvent::PointerDown(ev(10.0, MouseEventButtons::Primary)));
+        page.handle(UiEvent::PointerUp(ev(10.0, MouseEventButtons::None)));
+        page.resolve();
+        assert_eq!(page.doc.borrow().get_node(page.doc.borrow().get_element_by_id("box").unwrap()).unwrap().scroll_offset().y, 0.0, "a hidden thumb is not grabbed");
+        wheel(&mut page, -10.0);
+        wheel(&mut page, 10.0);
+        page.resolve();
+        page.handle(UiEvent::PointerMove(ev(10.0, MouseEventButtons::None)));
+        page.handle(UiEvent::PointerDown(ev(10.0, MouseEventButtons::Primary)));
+        page.handle(UiEvent::PointerMove(ev(27.0, MouseEventButtons::Primary)));
+        page.handle(UiEvent::PointerUp(ev(27.0, MouseEventButtons::None)));
+        page.resolve();
+        let d = page.doc.borrow();
+        let id = d.get_element_by_id("box").unwrap();
+        assert_eq!(d.get_node(id).unwrap().scroll_offset().y, 75.0, "17px of the 68px a 32px thumb travels is a quarter of 300px");
+        assert_eq!(d.scrollbar_opacity(id), 1.0, "the thumb shows while the pointer rests on it");
+    }
+
+    #[test]
     fn css_transitions_and_keyframe_animations_follow_the_clock() {
         let html = r#"<style>
             div { height: 10px; }

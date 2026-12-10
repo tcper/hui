@@ -310,6 +310,8 @@ pub struct Painter<'a> {
     /// The visible part of the window, `[left, top, right, bottom]`, narrowed by each
     /// clipping ancestor. Nodes drawn wholly outside it are skipped.
     visible: [f32; 4],
+    /// Whether a scrollbar drawn this frame is fading out, so another frame is needed.
+    pub fading: bool,
 }
 
 impl<'a> Painter<'a> {
@@ -317,7 +319,7 @@ impl<'a> Painter<'a> {
         let scale = doc.viewport().hidpi_scale;
         let (w, h) = doc.viewport().window_size;
         let visible = [0.0, 0.0, w as f32 / scale, h as f32 / scale];
-        Painter { doc, caches, files, origin: (0.0, 0.0), visible }
+        Painter { doc, caches, files, origin: (0.0, 0.0), visible, fading: false }
     }
 
     /// Whether a node at `x, y` (in the current space) can draw anything visible: its box,
@@ -530,6 +532,9 @@ impl Painter<'_> {
                 self.paint_content(node, styles.as_ref().map(|s| &***s), cx, cy, target);
             }
             self.paint_children(node, cx, cy, target);
+            if clip {
+                self.scrollbars(node, cx, cy, target);
+            }
             (self.origin, self.visible) = saved;
         }
         if group {
@@ -578,6 +583,51 @@ impl Painter<'_> {
                 let p = child.position(doc.tree(), node.id);
                 self.paint(child.node_id, x + p.x, y + p.y, out);
             }
+        }
+    }
+
+    /// Overlay scrollbar thumbs over the edges of a scroll container whose box is at `x, y`.
+    /// Blitz decides when they show and fade, and handles hovering and dragging them.
+    fn scrollbars(&mut self, node: &Node, x: f32, y: f32, out: &mut Vec<AnyElement>) {
+        use blitz_dom::node::ScrollbarRef;
+        use taffy::AbsoluteAxis;
+        let doc = self.doc;
+        let opacity = doc.scrollbar_opacity(node.id);
+        if opacity == 0.0 {
+            return;
+        }
+        let dark = doc.viewport().color_scheme == blitz_traits::shell::ColorScheme::Dark;
+        let [rest, hover, active, edge] = if dark {
+            [(214, 0.70), (190, 0.87), (172, 1.0), (0, 0.4)]
+        } else {
+            [(128, 0.70), (152, 0.87), (170, 1.0), (255, 0.4)]
+        };
+        let gray = |(v, a): (u8, f32)| Hsla::from(Rgba { r: v as f32 / 255.0, g: v as f32 / 255.0, b: v as f32 / 255.0, a: a * opacity });
+        for axis in [AbsoluteAxis::Vertical, AbsoluteAxis::Horizontal] {
+            let Some(t) = node.scrollbar_thumb(axis).filter(|_| node.wants_scrollbar(axis)) else { continue };
+            let this = Some(ScrollbarRef { node_id: node.id, axis });
+            let color = if doc.scrollbar_drag_target() == this {
+                active
+            } else if doc.hovered_scrollbar() == this {
+                hover
+            } else {
+                self.fading = true;
+                rest
+            };
+            let (w, h) = (t.width() as f32, t.height() as f32);
+            out.push(
+                div()
+                    .absolute()
+                    .left(px(x + t.x0 as f32))
+                    .top(px(y + t.y0 as f32))
+                    .w(px(w))
+                    .h(px(h))
+                    .rounded(px(w.min(h) / 2.0))
+                    .bg(gray(color))
+                    .border_1()
+                    .border_color(gray(edge))
+                    .into_any_element(),
+            );
         }
     }
 

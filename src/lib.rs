@@ -1064,12 +1064,11 @@ impl Render for View {
         let doc = self.page.doc.borrow();
         let mut boxes = vec![];
         let scroll = doc.viewport_scroll();
-        render::Painter::new(&doc, &mut self.caches, &self.page.files).paint(
-            doc.root_element().id,
-            -scroll.x as f32,
-            -scroll.y as f32,
-            &mut boxes,
-        );
+        let mut painter = render::Painter::new(&doc, &mut self.caches, &self.page.files);
+        painter.paint(doc.root_element().id, -scroll.x as f32, -scroll.y as f32, &mut boxes);
+        if painter.fading {
+            window.request_animation_frame();
+        }
         let page_bg = render::canvas_color(&doc);
         drop(doc);
 
