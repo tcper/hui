@@ -16,6 +16,15 @@ jobs:
       # Tests that time the composer only mean something in a release build.
       - run: cargo test --release --locked --lib -- composer_speed pasting_huge review_keystrokes
 
+  # Phase 9: hui builds and passes its tests on Windows x64.
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked
+
   # Phase 6's exit check: a fresh Vite React app goes npm i -D hui-rs -> npx hui dev ->
   # npx hui bundle -> a valid .app, using this commit's hui and npm package.
   frontend:
