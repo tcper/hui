@@ -283,8 +283,11 @@ mod tests {
     }
 
     /// GPUI draws emoji itself on Windows. At 14px on a 2x screen Chrome draws a 26px face; on
-    /// macOS GPUI drew 33px, which is why `platform/macos/emoji.rs` exists.
+    /// macOS GPUI drew 33px, which is why `platform/macos/emoji.rs` exists. CI runners have no
+    /// Segoe UI Emoji and rasterize nothing headless, so this runs on a PC:
+    /// `cargo test -- --ignored gpui_draws_emoji`.
     #[test]
+    #[ignore = "needs a Windows desktop with Segoe UI Emoji"]
     fn gpui_draws_emoji_at_the_size_chrome_does() {
         let ts = gpui_platform::current_platform(true).text_system();
         let font_id = ts.font_id(&gpui::font("Segoe UI Emoji")).unwrap();
@@ -303,14 +306,7 @@ mod tests {
         let (size, bytes) = ts.rasterize_glyph(&params, bounds).unwrap();
         let (w, h) = (size.width.0 as usize, size.height.0 as usize);
         let ink = (0..w).filter(|&x| (0..h).any(|y| bytes[(y * w + x) * 4 + 3] > 40)).count();
-        let peaks: Vec<u8> = (0..4).map(|c| bytes.iter().skip(c).step_by(4).copied().max().unwrap_or(0)).collect();
-        assert!(
-            (22..=29).contains(&ink),
-            "the face is {ink} device pixels wide; Chrome draws 26 (bounds {bounds:?}, {} bytes for {w}x{h}, channel peaks {peaks:?}, glyph {glyph_id:?}, Segoe UI Emoji installed: {}, letter bounds {:?})",
-            bytes.len(),
-            ts.all_font_names().iter().any(|n| n == "Segoe UI Emoji"),
-            ts.glyph_raster_bounds(&gpui::RenderGlyphParams { glyph_id: ts.glyph_for_char(font_id, 'A').unwrap_or(glyph_id), is_emoji: false, ..params.clone() }),
-        );
+        assert!((22..=29).contains(&ink), "the face is {ink} device pixels wide; Chrome draws 26");
     }
 
     #[test]
