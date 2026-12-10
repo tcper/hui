@@ -254,11 +254,19 @@ fn clips(st: &ComputedValues) -> bool {
     b.overflow_x != Overflow::Visible || b.overflow_y != Overflow::Visible
 }
 
+/// An emoji drawn by Core Text and its `[left, top, width, height]` from the pen position.
+type Emoji = (Arc<RenderImage>, [f32; 4]);
+
 #[derive(Default)]
 pub struct Caches {
     images: HashMap<u64, Arc<RenderImage>>,
     fonts: HashMap<(u64, u32), SharedString>,
     sprites: HashMap<String, String>,
+    /// Each font's Core Text name if it is a colour (emoji) font.
+    color_fonts: HashMap<(u64, u32), Option<String>>,
+    /// Emoji drawn by Core Text, keyed by font, glyph and device pixel size: the image and
+    /// its `[left, top, width, height]` from the pen position, in device pixels.
+    emoji: HashMap<(String, u32, u32), Option<Emoji>>,
 }
 
 /// The value of attribute `name` in a start tag such as `<use href="a.svg#b">`.
@@ -490,6 +498,25 @@ impl Painter<'_> {
         };
         self.caches.fonts.insert(key, name.clone());
         Some(name)
+    }
+
+    fn color_font(&mut self, font: &parley::FontData) -> Option<String> {
+        let key = (font.data.id(), font.index);
+        self.caches.color_fonts.entry(key).or_insert_with(|| crate::emoji::color_font_name(font.data.data(), font.index)).clone()
+    }
+
+    fn emoji(&mut self, font: &str, glyph: u32, size: f32) -> Option<Emoji> {
+        let key = (font.to_string(), glyph, size.to_bits());
+        self.caches
+            .emoji
+            .entry(key)
+            .or_insert_with(|| {
+                let r = crate::emoji::rasterize(font, glyph as u16, size)?;
+                let buffer = image::RgbaImage::from_raw(r.width, r.height, r.bgra)?;
+                let image = Arc::new(RenderImage::new(vec![image::Frame::new(buffer)]));
+                Some((image, [r.left, r.top, r.width as f32, r.height as f32]))
+            })
+            .clone()
     }
 
     pub fn paint(&mut self, id: NodeId, ox: f32, oy: f32, out: &mut Vec<AnyElement>) {
@@ -1193,6 +1220,21 @@ impl Painter<'_> {
                                 .into_any_element(),
                         );
                         at += w;
+                    }
+                    continue;
+                }
+                if let Some(font) = self.color_font(run.font()) {
+                    for g in gr.positioned_glyphs() {
+                        let Some((image, [left, top, w, h])) = self.emoji(&font, g.id, run.font_size()) else { continue };
+                        out.push(
+                            img(image)
+                                .absolute()
+                                .left(px(cx + (g.x + left) * k))
+                                .top(px(cy + (g.y + top) * k))
+                                .w(px(w * k))
+                                .h(px(h * k))
+                                .into_any_element(),
+                        );
                     }
                     continue;
                 }

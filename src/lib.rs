@@ -163,6 +163,7 @@
 #![warn(missing_docs)]
 
 mod dom;
+mod emoji;
 mod files;
 mod geometry;
 mod notify;

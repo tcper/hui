@@ -294,6 +294,7 @@ Issues and pull requests are welcome.
 
 ### Unreleased
 
+- Emoji are drawn at their true size. Before, an emoji at text sizes was drawn about a quarter larger than the space it took, so it overlapped its neighbours and the caret. hui now asks Core Text for the emoji at the screen's pixel size, as browsers do.
 - File uploads: `fetch` sends `FormData` as `multipart/form-data` and sends `Blob`, `File`, `ArrayBuffer` and typed arrays as raw bytes, with the matching `Content-Type`. Before, these bodies were sent as JSON text. A file the user picked is streamed from disk.
 - Binary responses: `arrayBuffer()`, `bytes()` and `blob()` on `Response`.
 - `XMLHttpRequest`, with `upload.onprogress`, `responseType` (`text`, `json`, `arraybuffer`, `blob`) and `abort()`.

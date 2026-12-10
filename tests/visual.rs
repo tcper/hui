@@ -12,6 +12,7 @@ const PAGES: &[(&str, f64)] = &[
     ("images", 0.005),
     ("layout", 0.005),
     ("transforms", 0.005),
+    ("emoji", 0.005),
 ];
 
 fn mismatch(a: &RgbaImage, b: &RgbaImage) -> (f64, RgbaImage) {
