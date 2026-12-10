@@ -2,11 +2,14 @@
 //! when someone mentions her. Messages are JSON over WebSocket.
 //!
 //! The client sends `{"type":"history","channel":"general","before":<id or null>}` for up
-//! to 50 messages older than `before`, and `{"type":"send","channel":..,"text":..,"blocks":..,"image":..}`
-//! (`blocks` is the composer's value, kept as is).
+//! to 50 messages older than `before`, and `{"type":"send","channel":..,"text":..,"blocks":..,"file":..}`
+//! (`blocks` is the composer's value and `file` is `{name,size,type,url}`, both kept as is).
+//! Files go over plain HTTP on the same port: `PUT /files` stores the body (up to 10 MB) and
+//! answers `{"url":..}`, and `GET` on that URL serves it back.
 //! The server sends `{"type":"channels",..}` on connect, `{"type":"history",..}` in answer,
 //! and `{"type":"message",..}` to everyone for each new message.
 
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
@@ -17,6 +20,7 @@ use serde_json::{Value, json};
 use tungstenite::Message;
 
 const PAGE: usize = 50;
+const MAX_FILE: usize = 10 << 20;
 const PEOPLE: [&str; 6] = ["ana", "ben", "chen", "dara", "eli", "fay"];
 const WORDS: &str = "the build is green again can someone review the new sidebar I pushed a fix for \
     scrolling lunch at noon does anyone know why the tests are slow today let's ship it on friday \
@@ -32,12 +36,14 @@ struct State {
     channels: Vec<Channel>,
     clients: Vec<Sender<String>>,
     next_id: u64,
+    /// Uploaded files: content type and bytes, by index.
+    files: Vec<(String, Vec<u8>)>,
 }
 
 impl State {
-    fn post(&mut self, channel: &str, user: &str, text: &str, image: Option<&str>, blocks: Option<&Value>) {
+    fn post(&mut self, channel: &str, user: &str, text: &str, file: Option<&Value>, blocks: Option<&Value>) {
         self.next_id += 1;
-        let message = json!({ "id": self.next_id, "user": user, "text": text, "image": image, "blocks": blocks, "time": self.next_id * 61 });
+        let message = json!({ "id": self.next_id, "user": user, "text": text, "file": file, "blocks": blocks, "time": self.next_id * 61 });
         if let Some(c) = self.channels.iter_mut().find(|c| c.id == channel) {
             c.messages.push(message.clone());
         }
@@ -64,17 +70,23 @@ pub fn start() -> String {
     }
     let state = Arc::new(Mutex::new(state));
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind a local port");
-    let url = format!("ws://{}", listener.local_addr().unwrap());
+    let addr = listener.local_addr().unwrap();
     thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             let state = state.clone();
-            thread::spawn(move || serve(stream, &state));
+            thread::spawn(move || serve(stream, &state, &format!("http://{addr}")));
         }
     });
-    url
+    format!("ws://{addr}")
 }
 
-fn serve(stream: TcpStream, state: &Arc<Mutex<State>>) {
+fn serve(stream: TcpStream, state: &Arc<Mutex<State>>, origin: &str) {
+    let mut head = [0u8; 2048];
+    let n = stream.peek(&mut head).unwrap_or(0);
+    // ponytail: a client sends its whole upgrade request at once, so one peek tells WebSocket from HTTP
+    if !String::from_utf8_lossy(&head[..n]).to_ascii_lowercase().contains("upgrade: websocket") {
+        return http(stream, state, origin);
+    }
     let Ok(mut ws) = tungstenite::accept(stream) else { return };
     // ponytail: reads time out every 10 ms so one thread can also send broadcasts
     let _ = ws.get_ref().set_read_timeout(Some(Duration::from_millis(10)));
@@ -123,7 +135,8 @@ fn answer(request: &Value, state: &Arc<Mutex<State>>) -> Option<String> {
         "send" => {
             let text = request["text"].as_str().unwrap_or("").to_string();
             let blocks = request.get("blocks").filter(|b| b.is_array());
-            state.lock().unwrap().post(&channel, "you", &text, request["image"].as_str(), blocks);
+            let file = request.get("file").filter(|f| f["url"].is_string());
+            state.lock().unwrap().post(&channel, "you", &text, file, blocks);
             if text.contains("@ana") {
                 let state = state.clone();
                 thread::spawn(move || {
@@ -135,4 +148,49 @@ fn answer(request: &Value, state: &Arc<Mutex<State>>) -> Option<String> {
         }
         _ => None,
     }
+}
+
+/// `PUT /files` stores a file; `GET /files/<n>` serves it.
+fn http(mut stream: TcpStream, state: &Arc<Mutex<State>>, origin: &str) {
+    let mut reader = BufReader::new(stream.try_clone().unwrap());
+    let mut line = String::new();
+    let _ = reader.read_line(&mut line);
+    let mut parts = line.split_whitespace();
+    let (method, path) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+    let (mut length, mut kind) = (0, String::from("application/octet-stream"));
+    loop {
+        let mut h = String::new();
+        if reader.read_line(&mut h).unwrap_or(0) == 0 || h.trim().is_empty() {
+            break;
+        }
+        let (k, v) = h.split_once(':').unwrap_or((&h, ""));
+        match k.trim().to_ascii_lowercase().as_str() {
+            "content-length" => length = v.trim().parse().unwrap_or(0),
+            "content-type" => kind = v.trim().to_string(),
+            _ => {}
+        }
+    }
+    let (status, kind, body) = match (method, path) {
+        ("PUT" | "POST", "/files") if length > MAX_FILE => ("413 Payload Too Large", "application/json".into(), br#"{"error":"Files can be up to 10 MB."}"#.to_vec()),
+        ("PUT" | "POST", "/files") => {
+            let mut bytes = vec![0; length];
+            if reader.read_exact(&mut bytes).is_err() {
+                return;
+            }
+            let mut s = state.lock().unwrap();
+            s.files.push((kind, bytes));
+            let url = format!("{origin}/files/{}", s.files.len() - 1);
+            ("200 OK", "application/json".into(), json!({ "url": url }).to_string().into_bytes())
+        }
+        ("GET", _) => {
+            let n = path.strip_prefix("/files/").and_then(|n| n.parse::<usize>().ok());
+            match n.and_then(|n| state.lock().unwrap().files.get(n).cloned()) {
+                Some((kind, bytes)) => ("200 OK", kind, bytes),
+                None => ("404 Not Found", "text/plain".into(), b"not found".to_vec()),
+            }
+        }
+        _ => ("405 Method Not Allowed", "text/plain".into(), vec![]),
+    };
+    let head = format!("HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+    let _ = stream.write_all(head.as_bytes()).and_then(|_| stream.write_all(&body));
 }

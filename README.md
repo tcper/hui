@@ -233,7 +233,7 @@ main.js ──▶ QuickJS ◀──── capture / target / bubble ── Blitz
 - **CSS:** selectors, the cascade, custom properties, `calc()`, block, inline, flex and grid layout, absolute and fixed positioning, `z-index`, `:hover`, transitions and `@keyframes` animations. Drawn: backgrounds, linear and radial gradients, `translate` (and `rotate`/`scale` for a box's background and borders), borders, `border-radius`, `box-shadow`, `outline`, `opacity`, `overflow` clipping and scrolling, images, list markers, and text with its font, weight, style, decorations and shadow. Eight test pages match Chrome's rendering.
 - **DOM:** finding (`querySelector`, `closest`), tree changes (`createElement`, `append`, `insertBefore`, `remove`, `cloneNode`), content (`textContent`, `innerHTML`), attributes (`classList`, `dataset`, `style`), forms (`value`, `checked`, `focus`), and layout (`getBoundingClientRect`).
 - **Events:** capture, target and bubble phases, `preventDefault`, `stopPropagation`, `once`, inline `on*` handlers and `on*` properties, and mouse, click, keyboard, `input`, `change`, focus and blur events.
-- **Web APIs:** timers, `requestAnimationFrame`, promises, `<script type="module">`, `<link rel="stylesheet">`, `fetch` (app files and http), `WebSocket` (`ws` and `wss`), `EventSource` (reconnects with `Last-Event-ID`), `IntersectionObserver` and `ResizeObserver` (from layout, after every frame), `navigator.clipboard` (`readText`, `writeText`), `paste` events with text and images, dropped files (`dragover`/`drop` with `dataTransfer.files`), `Notification` and `navigator.setAppBadge`, `localStorage`, `location.hash` and `history`.
+- **Web APIs:** timers, `requestAnimationFrame`, promises, `<script type="module">`, `<link rel="stylesheet">`, `fetch` and `XMLHttpRequest` (app files and http, binary and `FormData` uploads with progress, binary responses), images from http URLs, `WebSocket` (`ws` and `wss`), `EventSource` (reconnects with `Last-Event-ID`), `IntersectionObserver` and `ResizeObserver` (from layout, after every frame), `navigator.clipboard` (`readText`, `writeText`), `paste` events with text and files, dropped files (`dragover`/`drop` with `dataTransfer.files`), `Notification` and `navigator.setAppBadge`, `localStorage`, `location.hash` and `history`.
 - **Forms:** text, password, select (with a popup list), radio, checkbox, textarea, range and file inputs (with the system file picker), labels, Tab focus, `submit` and `reset` with `required` checks, `FormData`, and IME text input.
 - **Frameworks:** Preact, Vue 3 and React 18 browser builds, tested by typing and clicking through each example.
 
@@ -291,6 +291,15 @@ hui is an early experiment. Until 1.0, minor versions may break the API.
 Issues and pull requests are welcome.
 
 ## Changelog
+
+### Unreleased
+
+- File uploads: `fetch` sends `FormData` as `multipart/form-data` and sends `Blob`, `File`, `ArrayBuffer` and typed arrays as raw bytes, with the matching `Content-Type`. Before, these bodies were sent as JSON text. A file the user picked is streamed from disk.
+- Binary responses: `arrayBuffer()`, `bytes()` and `blob()` on `Response`.
+- `XMLHttpRequest`, with `upload.onprogress`, `responseType` (`text`, `json`, `arraybuffer`, `blob`) and `abort()`.
+- `<img>` loads from `http(s)` URLs. Before, only app files and `data:` URLs loaded.
+- `URLSearchParams` encodes a space as `+`, as browsers do.
+- `examples/chat`: a 📎 button attaches any file (up to 10 MB). The file uploads to the chat server with a progress bar, and the message shows an image or a file card.
 
 ### 0.8.0
 

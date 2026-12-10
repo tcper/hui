@@ -720,26 +720,83 @@ struct FetchDone {
     status: u16,
     url: String,
     headers: Vec<(String, String)>,
-    body: String,
+    body: Vec<u8>,
     error: Option<String>,
 }
 
-fn http_fetch(url: &str, method: &str, headers: &[(String, String)], body: Option<String>) -> Result<FetchDone, String> {
+enum FetchMsg {
+    Progress { id: u32, sent: u64, total: u64 },
+    Done(FetchDone),
+}
+
+/// A piece of a request body: bytes from the page, or a file the user picked, read from disk.
+enum BodyPart {
+    Bytes(Vec<u8>),
+    File(PathBuf),
+}
+
+/// Reads the request body and reports how much has been sent, every 64 KB and at the end.
+struct Counting<R> {
+    inner: R,
+    id: u32,
+    sent: u64,
+    reported: u64,
+    total: u64,
+    tx: mpsc::Sender<FetchMsg>,
+}
+
+impl<R: std::io::Read> std::io::Read for Counting<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.sent += n as u64;
+        if self.sent - self.reported >= 64 * 1024 || (n > 0 && self.sent == self.total) {
+            self.reported = self.sent;
+            let _ = self.tx.send(FetchMsg::Progress { id: self.id, sent: self.sent, total: self.total });
+        }
+        Ok(n)
+    }
+}
+
+fn http_fetch(id: u32, url: &str, method: &str, headers: &[(String, String)], body: Vec<BodyPart>, tx: &mpsc::Sender<FetchMsg>) -> Result<FetchDone, String> {
+    use std::io::Read;
     let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).build().into();
     let mut req = ureq::http::Request::builder().method(method).uri(url);
     for (k, v) in headers {
         req = req.header(k, v);
     }
-    let req = req.body(body.unwrap_or_default()).map_err(|e| e.to_string())?;
-    let mut res = agent.run(req).map_err(|e| e.to_string())?;
+    let mut res = if body.is_empty() {
+        agent.run(req.body(()).map_err(|e| e.to_string())?)
+    } else {
+        let mut total = 0;
+        let mut reader: Box<dyn Read + Send> = Box::new(std::io::empty());
+        for part in body {
+            reader = match part {
+                BodyPart::Bytes(b) => {
+                    total += b.len() as u64;
+                    Box::new(reader.chain(std::io::Cursor::new(b)))
+                }
+                BodyPart::File(p) => {
+                    let f = fs::File::open(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+                    total += f.metadata().map_err(|e| e.to_string())?.len();
+                    Box::new(reader.chain(f))
+                }
+            };
+        }
+        if !headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("content-length")) {
+            req = req.header("content-length", total.to_string());
+        }
+        let counting = Counting { inner: reader, id, sent: 0, reported: 0, total, tx: tx.clone() };
+        agent.run(req.body(ureq::SendBody::from_owned_reader(counting)).map_err(|e| e.to_string())?)
+    }
+    .map_err(|e| e.to_string())?;
     let headers = res
         .headers()
         .iter()
         .map(|(k, v)| (k.to_string(), v.to_str().unwrap_or("").to_string()))
         .collect();
     let status = res.status().as_u16();
-    let body = res.body_mut().read_to_string().map_err(|e| e.to_string())?;
-    Ok(FetchDone { id: 0, status, url: url.to_string(), headers, body, error: None })
+    let body = res.body_mut().with_config().limit(u64::MAX).read_to_vec().map_err(|e| e.to_string())?;
+    Ok(FetchDone { id, status, url: url.to_string(), headers, body, error: None })
 }
 
 fn storage_path(key: &str) -> Option<PathBuf> {
@@ -762,7 +819,7 @@ pub struct Page {
     pub errors: Vec<String>,
     pub title: Option<String>,
     timers: Rc<RefCell<Vec<Timer>>>,
-    fetch_rx: mpsc::Receiver<FetchDone>,
+    fetch_rx: mpsc::Receiver<FetchMsg>,
     fetches: Rc<Cell<usize>>,
     conns: Rc<RefCell<Conns>>,
     /// The `<select>` whose option list should be shown, set when JS opens one.
@@ -805,8 +862,9 @@ fn bind_host<'js>(
     ctx: &Ctx<'js>,
     files: &Arc<Files>,
     timers: &Rc<RefCell<Vec<Timer>>>,
-    fetch_tx: &mpsc::Sender<FetchDone>,
+    fetch_tx: &mpsc::Sender<FetchMsg>,
     fetches: &Rc<Cell<usize>>,
+    picked: &Rc<RefCell<HashSet<PathBuf>>>,
     storage_key: &str,
 ) -> rquickjs::Result<()> {
     let o = Object::new(ctx.clone())?;
@@ -840,24 +898,36 @@ fn bind_host<'js>(
         }
     })?)?;
 
-    let (files, tx, n) = (files.clone(), fetch_tx.clone(), fetches.clone());
-    o.set("fetch", Function::new(ctx.clone(), move |id: u32, url: String, method: String, headers: Vec<Vec<String>>, body: Option<String>| {
+    let (files, tx, n, picked) = (files.clone(), fetch_tx.clone(), fetches.clone(), picked.clone());
+    o.set("fetch", Function::new(ctx.clone(), move |id: u32, url: String, method: String, headers: Vec<Vec<String>>, body: Vec<Value<'js>>| {
         n.set(n.get() + 1);
         let headers: Vec<(String, String)> = headers.into_iter().filter_map(|h| Some((h.first()?.clone(), h.get(1)?.clone()))).collect();
+        let fail = move |url: String, e: String| FetchDone { id, status: 0, url, headers: vec![], body: vec![], error: Some(e) };
+        let mut parts = vec![];
+        for v in body {
+            if let Some(path) = v.as_string().and_then(|s| s.to_string().ok()) {
+                if !picked.borrow().contains(Path::new(&path)) {
+                    let _ = tx.send(FetchMsg::Done(fail(url, format!("{path} was not picked by the user"))));
+                    return;
+                }
+                parts.push(BodyPart::File(path.into()));
+            } else if let Ok(bytes) = TypedArray::<u8>::from_value(v) {
+                // SAFETY: the bytes are copied at once, on the JS thread, before any script can detach the buffer.
+                parts.push(BodyPart::Bytes(unsafe { bytes.as_bytes() }.map(<[u8]>::to_vec).unwrap_or_default()));
+            }
+        }
         if url.starts_with("http://") || url.starts_with("https://") {
             let tx = tx.clone();
             std::thread::spawn(move || {
-                let done = http_fetch(&url, &method, &headers, body).unwrap_or_else(|e| FetchDone {
-                    id, status: 0, url: url.clone(), headers: vec![], body: String::new(), error: Some(e),
-                });
-                let _ = tx.send(FetchDone { id, ..done });
+                let done = http_fetch(id, &url, &method, &headers, parts, &tx).unwrap_or_else(|e| fail(url.clone(), e));
+                let _ = tx.send(FetchMsg::Done(done));
             });
         } else {
-            let done = match files.read(&url) {
+            let done = match files.read_bytes(&url) {
                 Ok(body) => FetchDone { id, status: 200, url: format!("{BASE_URL}{}", crate::files::normalize("", &url)), headers: vec![], body, error: None },
-                Err(_) => FetchDone { id, status: 404, url, headers: vec![], body: String::new(), error: None },
+                Err(_) => FetchDone { id, status: 404, url, headers: vec![], body: vec![], error: None },
             };
-            let _ = tx.send(done);
+            let _ = tx.send(FetchMsg::Done(done));
         }
     })?)?;
     ctx.globals().set("__host", o)
@@ -878,7 +948,7 @@ impl Page {
                 blitz_dom::UserAgentStylesheet::parse(UA_CSS),
             ],
             base_url: Some(BASE_URL.into()),
-            net_provider: Some(Arc::new(FileProvider(files.clone()))),
+            net_provider: Some(Arc::new(FileProvider(files.clone(), bridge.bell.clone()))),
             html_parser_provider: Some(Arc::new(blitz_html::HtmlProvider)),
             font_ctx: Some(font_context()),
             shell_provider: Some(shell.clone()),
@@ -940,7 +1010,7 @@ impl Page {
         let (pick_files, picked) = (Rc::new(Cell::new(None)), Rc::new(RefCell::new(HashSet::new())));
         js.with(|ctx| {
             bind(&ctx, &doc, &open_select)?;
-            bind_host(&ctx, &files, &timers, &fetch_tx, &fetches, storage_key)?;
+            bind_host(&ctx, &files, &timers, &fetch_tx, &fetches, &picked, storage_key)?;
             bind_files(&ctx, &pick_files, &picked)?;
             bind_bridge(&ctx, &bridge)?;
             bind_conns(&ctx, &bridge, &conns)?;
@@ -1176,10 +1246,25 @@ impl Page {
                 Inbound::Notification { id, what } => self.call("__notification", (id, what)),
             }
         }
-        while let Ok(done) = self.fetch_rx.try_recv() {
+        while let Ok(msg) = self.fetch_rx.try_recv() {
+            let done = match msg {
+                FetchMsg::Progress { id, sent, total } => {
+                    self.call("__fetchProgress", (id, sent as f64, total as f64));
+                    continue;
+                }
+                FetchMsg::Done(done) => done,
+            };
             self.fetches.set(self.fetches.get().saturating_sub(1));
             let headers: Vec<Vec<String>> = done.headers.into_iter().map(|(k, v)| vec![k, v]).collect();
-            self.call("__fetchDone", (done.id, done.status, done.url, headers, done.body, done.error));
+            let r = self.js.with(|ctx| -> Result<(), String> {
+                let f: Function = ctx.globals().get("__fetchDone").map_err(|e| e.to_string())?;
+                let body = TypedArray::new(ctx.clone(), done.body).map_err(|e| e.to_string())?;
+                f.call::<_, ()>((done.id, done.status, done.url, headers, body, done.error)).catch(&ctx).map_err(describe)
+            });
+            if let Err(e) = r {
+                self.errors.push(e);
+            }
+            self.run_jobs();
         }
         let now = Instant::now();
         let mut due: Vec<(Instant, u32)> = vec![];
@@ -1271,6 +1356,9 @@ impl Page {
 
 #[cfg(test)]
 mod composer_tests;
+
+#[cfg(test)]
+mod upload_tests;
 
 #[cfg(test)]
 mod tests {

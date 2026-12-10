@@ -10,7 +10,8 @@ const state = {
   more: {}, // channel -> whether older messages exist
   unread: {},
   loading: false,
-  image: null, // data URL of the attachment to send
+  file: null, // the File to send with the next message
+  http: "", // the server's http:// origin, for files
 };
 let ws;
 
@@ -60,6 +61,12 @@ function render(blocks) {
   return html;
 }
 
+const size = (n) => (n < 1024 ? n + " B" : n < 1 << 20 ? Math.round(n / 1024) + " KB" : (n / (1 << 20)).toFixed(1) + " MB");
+const fileHtml = (f) =>
+  !f ? ""
+  : f.type.startsWith("image/") ? `<img class="image" src="${escape(f.url)}">`
+  : `<a class="file" href="${escape(f.url)}"><span class="name">${escape(f.name)}</span><span class="size">${size(f.size)}</span></a>`;
+
 function messageElement(m) {
   const el = document.createElement("div");
   el.className = "message";
@@ -68,7 +75,7 @@ function messageElement(m) {
     <div class="body">
       <div class="meta"><span class="user">${escape(m.user)}</span><span class="time">${clock(m.time)}</span></div>
       <div class="text">${m.blocks ? render(m.blocks) : format(m.text)}</div>
-      ${m.image ? `<img class="image" src="${m.image}">` : ""}
+      ${fileHtml(m.file)}
     </div>`;
   return el;
 }
@@ -151,6 +158,7 @@ function receive(event) {
 
 function connect() {
   hui.invoke("server").then((url) => {
+    state.http = url.replace(/^ws/, "http");
     ws = new WebSocket(url);
     ws.onopen = () => ($("status").textContent = "Connected");
     ws.onmessage = receive;
@@ -170,10 +178,23 @@ new IntersectionObserver((entries) => {
   }
 }, { root: list, rootMargin: "200px 0px 0px 0px" }).observe($("top"));
 
-// The composer: Enter (submit) sends its blocks.
-input.addEventListener("submit", () => {
-  if (input.isEmpty && !state.image) return;
-  ws.send(JSON.stringify({ type: "send", channel: state.current, text: input.text, blocks: input.isEmpty ? null : input.value, image: state.image }));
+// The composer: Enter (submit) uploads the attached file, if any, then sends the blocks.
+input.addEventListener("submit", async () => {
+  if ((input.isEmpty && !state.file) || state.sending) return;
+  const message = { type: "send", channel: state.current, text: input.text, blocks: input.isEmpty ? null : input.value };
+  if (state.file) {
+    const f = state.file;
+    state.sending = true;
+    try {
+      message.file = { name: f.name, size: f.size, type: f.type, url: await upload(f) };
+    } catch (e) {
+      $("attachment").querySelector(".status").textContent = e.message;
+      return;
+    } finally {
+      state.sending = false;
+    }
+  }
+  ws.send(JSON.stringify(message));
   input.clear();
   attach(null);
 });
@@ -256,29 +277,59 @@ input.addEventListener("keydown", (e) => {
   } else if (e.key === "Escape") suggest([]);
 });
 
-// Attachments: a pasted or dropped image.
+// Attachments: a file from the 📎 picker, pasted or dropped. It uploads when the message is sent.
+const MAX_FILE = 10 << 20;
 async function attach(file) {
-  state.image = null;
+  state.file = null;
   const box = $("attachment");
   box.hidden = !file;
   box.replaceChildren();
   if (!file) return;
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  let binary = "";
-  for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
-  state.image = `data:${file.type};base64,${btoa(binary)}`;
-  const img = document.createElement("img");
-  img.src = state.image;
+  const chip = document.createElement("div");
+  chip.className = "chip";
   const remove = document.createElement("button");
   remove.textContent = "×";
+  remove.title = "Remove";
   remove.addEventListener("click", () => attach(null));
-  box.append(img, remove);
+  if (file.size > MAX_FILE) {
+    chip.innerHTML = `<span class="status">${escape(file.name)} is ${size(file.size)}. Files can be up to 10 MB.</span>`;
+    box.append(chip, remove);
+    return;
+  }
+  state.file = file;
+  chip.innerHTML = `<span class="name">${escape(file.name)}</span><span class="size">${size(file.size)}</span><span class="status"></span><div class="bar"><div class="fill"></div></div>`;
+  if (file.type.startsWith("image/")) {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    let binary = "";
+    for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+    const img = document.createElement("img");
+    img.src = `data:${file.type};base64,${btoa(binary)}`;
+    chip.prepend(img);
+  }
+  box.append(chip, remove);
 }
-const imageIn = (files) => [...files].find((f) => f.type.startsWith("image/") || /\.(png|jpe?g|gif|webp)$/i.test(f.name));
+
+// PUT the file to the server, filling the bar as it goes; resolves to the file's URL.
+const upload = (file) =>
+  new Promise((resolve, reject) => {
+    const fill = $("attachment").querySelector(".fill");
+    const xhr = new XMLHttpRequest();
+    xhr.open("PUT", state.http + "/files");
+    xhr.responseType = "json";
+    xhr.upload.onprogress = (e) => (fill.style.width = (100 * e.loaded) / e.total + "%");
+    xhr.onload = () => (xhr.status === 200 ? resolve(xhr.response.url) : reject(new Error(xhr.response?.error ?? "Upload failed.")));
+    xhr.onerror = () => reject(new Error("Upload failed. Check the connection and press Enter to try again."));
+    xhr.send(file);
+  });
+
+$("attach").addEventListener("click", () => $("picker").click());
+$("picker").addEventListener("change", () => {
+  attach($("picker").files[0] ?? null);
+  input.focus();
+});
 
 input.addEventListener("paste", (e) => {
-  const image = imageIn(e.clipboardData.files);
-  if (image) attach(image);
+  if (e.clipboardData.files.length) attach(e.clipboardData.files[0]);
 });
 document.addEventListener("dragover", (e) => {
   if (!e.dataTransfer.types.includes("Files")) return;
@@ -289,8 +340,7 @@ document.addEventListener("dragleave", () => ($("drop").hidden = true));
 document.addEventListener("drop", (e) => {
   e.preventDefault();
   $("drop").hidden = true;
-  const image = imageIn(e.dataTransfer.files);
-  if (image) attach(image);
+  if (e.dataTransfer.files.length) attach(e.dataTransfer.files[0]);
 });
 
 Notification.requestPermission();

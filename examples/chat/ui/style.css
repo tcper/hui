@@ -101,8 +101,16 @@ main {
 .text a { color: #1264a3; }
 .hint { margin: 4px 2px 0; color: #8a8a8a; font-size: 11px; }
 #attachment { display: flex; align-items: flex-start; gap: 6px; margin-bottom: 8px; }
-#attachment img { max-height: 80px; border-radius: 6px; border: 1px solid #ddd; }
+#attachment .chip { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; max-width: 360px; padding: 6px 8px; border: 1px solid #ddd; border-radius: 6px; font-size: 13px; }
+#attachment img { flex-basis: 100%; max-height: 80px; max-width: 100%; object-fit: contain; object-position: left; border-radius: 4px; }
+#attachment .status { color: #b42318; }
+#attachment .bar { flex-basis: 100%; height: 3px; border-radius: 2px; background: #eee; }
+#attachment .fill { width: 0; height: 100%; border-radius: 2px; background: #1164a3; }
 #attachment button { border: none; background: #eee; border-radius: 10px; cursor: pointer; }
+.name { font-weight: 600; }
+.size { color: #8a8a8a; font-size: 12px; }
+a.file { display: inline-flex; align-items: baseline; gap: 8px; margin-top: 4px; padding: 8px 12px; border: 1px solid #ddd; border-radius: 8px; color: #1d1c1d; text-decoration: none; }
+a.file:hover { background: #f8f8f8; }
 
 #mentions {
   position: absolute;

@@ -887,7 +887,7 @@
     get(k) { return this.__list.find((e) => e[0] === k)?.[1] ?? null; }
     getAll(k) { return this.__list.filter((e) => e[0] === k).map((e) => e[1]); }
     has(k) { return this.__list.some((e) => e[0] === k); }
-    set(k, v) { this.delete(k); this.append(k, v); }
+    set(k, v, name) { this.delete(k); this.append(k, v, name); }
     append(k, v) { this.__list.push([String(k), String(v)]); }
     delete(k) { this.__list = this.__list.filter((e) => e[0] !== k); }
     forEach(fn) { this.__list.forEach(([k, v]) => fn(v, k, this)); }
@@ -895,7 +895,10 @@
     keys() { return this.__list.map((e) => e[0])[Symbol.iterator](); }
     values() { return this.__list.map((e) => e[1])[Symbol.iterator](); }
     [Symbol.iterator]() { return this.entries(); }
-    toString() { return this.__list.map(([k, v]) => encodeURIComponent(k) + "=" + encodeURIComponent(v)).join("&"); }
+    toString() {
+      const form = (s) => encodeURIComponent(s).replace(/[!'()~]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase()).replace(/%20/g, "+");
+      return this.__list.map(([k, v]) => form(k) + "=" + form(v)).join("&");
+    }
   }
   class URL {
     constructor(url, base) {
@@ -932,6 +935,16 @@
   }
   globalThis.URL = URL;
 
+  // FormData keeps files as File: a Blob gets the name "blob", and a name given to append renames
+  // a copy that still reads the same bytes (a picked file stays on disk).
+  const named = (v, name) => {
+    if (v instanceof File && name === undefined) return v;
+    const f = new File([], name === undefined ? "blob" : String(name), { type: v.type, lastModified: v.lastModified });
+    f.__data = () => v.__data();
+    f.__path = v.__path;
+    Object.defineProperty(f, "size", { value: v.size });
+    return f;
+  };
   class FormData {
     constructor(form, submitter) {
       this.__l = [];
@@ -945,11 +958,11 @@
         this.append(el.name, el.value);
       }
     }
-    append(k, v) { this.__l.push([String(k), v instanceof Blob ? v : String(v)]); }
+    append(k, v, name) { this.__l.push([String(k), v instanceof Blob ? named(v, name) : String(v)]); }
     get(k) { return this.__l.find((e) => e[0] === k)?.[1] ?? null; }
     getAll(k) { return this.__l.filter((e) => e[0] === k).map((e) => e[1]); }
     has(k) { return this.__l.some((e) => e[0] === k); }
-    set(k, v) { this.delete(k); this.append(k, v); }
+    set(k, v, name) { this.delete(k); this.append(k, v, name); }
     delete(k) { this.__l = this.__l.filter((e) => e[0] !== k); }
     entries() { return this.__l[Symbol.iterator](); }
     keys() { return this.__l.map((e) => e[0])[Symbol.iterator](); }
@@ -983,8 +996,8 @@
     [Symbol.iterator]() { return this.__m.entries(); }
   }
   class Response {
-    constructor(body = "", init = {}) {
-      this.__body = body == null ? "" : String(body);
+    constructor(body = null, init = {}) {
+      this.__body = body == null ? "" : typeof body === "string" || body instanceof Uint8Array ? body : body instanceof URLSearchParams ? body.toString() : bytesOf(body);
       this.status = init.status ?? 200;
       this.statusText = init.statusText ?? "";
       this.headers = new Headers(init.headers);
@@ -992,26 +1005,59 @@
       this.ok = this.status >= 200 && this.status < 300;
       this.bodyUsed = false;
     }
-    async text() { this.bodyUsed = true; return this.__body; }
+    __bytes() { this.bodyUsed = true; return typeof this.__body === "string" ? new TextEncoder().encode(this.__body) : this.__body; }
+    async text() { this.bodyUsed = true; return typeof this.__body === "string" ? this.__body : new TextDecoder().decode(this.__body); }
     async json() { return JSON.parse(await this.text()); }
+    async arrayBuffer() { return this.__bytes().slice().buffer; }
+    async bytes() { return this.__bytes().slice(); }
+    async blob() { return new Blob([this.__bytes()], { type: this.headers.get("content-type") ?? "" }); }
     clone() { return new Response(this.__body, this); }
   }
+  const quoted = (s) => String(s).replace(/"/g, "%22").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
+  // A request body as the parts Rust sends in order: bytes, or the path of a file the user picked
+  // (Rust streams it from disk), plus the content type the body implies.
+  const bodyParts = (body) => {
+    const enc = (s) => new TextEncoder().encode(s);
+    const blob = (b) => b.__path ?? b.__data();
+    if (body == null) return [[], null];
+    if (typeof body === "string") return [[enc(body)], "text/plain;charset=UTF-8"];
+    if (body instanceof URLSearchParams) return [[enc(body.toString())], "application/x-www-form-urlencoded;charset=UTF-8"];
+    if (body instanceof Blob) return [[blob(body)], body.type || null];
+    if (body instanceof ArrayBuffer || ArrayBuffer.isView(body)) return [[bytesOf(body).slice()], null];
+    if (body instanceof FormData) {
+      const boundary = "----huiFormBoundary" + Math.random().toString(36).slice(2) + Date.now().toString(36);
+      const parts = [];
+      for (const [k, v] of body) {
+        let head = `--${boundary}\r\nContent-Disposition: form-data; name="${quoted(k)}"`;
+        if (v instanceof Blob) head += `; filename="${quoted(v.name)}"\r\nContent-Type: ${v.type || "application/octet-stream"}`;
+        parts.push(enc(head + "\r\n\r\n"), v instanceof Blob ? blob(v) : enc(v), enc("\r\n"));
+      }
+      parts.push(enc(`--${boundary}--\r\n`));
+      return [parts, "multipart/form-data; boundary=" + boundary];
+    }
+    return [[enc(JSON.stringify(body))], "text/plain;charset=UTF-8"];
+  };
   const pending = new Map();
   let fetchId = 0;
-  globalThis.fetch = (input, init = {}) => new Promise((resolve, reject) => {
+  const request = (url, method, headers, body, progress) => new Promise((resolve, reject) => {
     const id = ++fetchId;
-    pending.set(id, { resolve, reject });
-    const url = typeof input === "string" ? input : String(input.url ?? input);
-    const headers = [...new Headers(init.headers)];
-    const body = init.body == null ? undefined : typeof init.body === "string" ? init.body : init.body instanceof URLSearchParams ? init.body.toString() : JSON.stringify(init.body);
-    H.fetch(id, url, String(init.method ?? "GET").toUpperCase(), headers, body);
+    const [parts, type] = bodyParts(body);
+    headers = new Headers(headers);
+    if (type && !headers.has("content-type")) headers.set("content-type", type);
+    pending.set(id, { resolve, reject, progress });
+    H.fetch(id, url, String(method ?? "GET").toUpperCase(), [...headers], parts);
   });
+  globalThis.fetch = (input, init = {}) =>
+    request(typeof input === "string" ? input : String(input.url ?? input), init.method, init.headers, init.body).then(
+      (r) => new Response(r.body, r),
+    );
+  globalThis.__fetchProgress = (id, sent, total) => pending.get(id)?.progress?.(sent, total);
   globalThis.__fetchDone = (id, status, url, headers, body, error) => {
     const p = pending.get(id);
     if (!p) return;
     pending.delete(id);
     if (error) p.reject(new TypeError("fetch failed: " + error));
-    else p.resolve(new Response(body, { status, url, headers }));
+    else p.resolve({ status, url, headers, body });
   };
   Object.assign(globalThis, { Headers, Response });
 
@@ -1100,6 +1146,80 @@
       return !event.defaultPrevented;
     }
   }
+  class ProgressEvent extends Event {
+    constructor(type, init = {}) { super(type, init); this.loaded = init.loaded ?? 0; this.total = init.total ?? 0; this.lengthComputable = !!init.lengthComputable; }
+  }
+  class XMLHttpRequestUpload extends Target {}
+  class XMLHttpRequest extends Target {
+    constructor() {
+      super();
+      Object.assign(this, { readyState: 0, status: 0, statusText: "", responseType: "", response: "", responseText: "", responseURL: "", timeout: 0, withCredentials: false });
+      this.upload = new XMLHttpRequestUpload();
+      this.__run = 0;
+    }
+    __state(n) { this.readyState = n; this.dispatchEvent(new Event("readystatechange")); }
+    __fire(target, type, loaded = 0, total = 0) { target.dispatchEvent(new ProgressEvent(type, { loaded, total, lengthComputable: total > 0 })); }
+    open(method, url) {
+      this.__run++;
+      Object.assign(this, { __m: String(method).toUpperCase(), __u: String(url), __h: new Headers(), __rh: new Headers(), status: 0, statusText: "", response: "", responseText: "", __busy: false });
+      this.__state(1);
+    }
+    setRequestHeader(k, v) { this.__h.append(k, v); }
+    getResponseHeader(k) { return this.readyState >= 2 ? this.__rh.get(k) : null; }
+    getAllResponseHeaders() { let s = ""; if (this.readyState >= 2) this.__rh.forEach((v, k) => (s += `${k}: ${v}\r\n`)); return s; }
+    overrideMimeType() {}
+    send(body = null) {
+      if (this.readyState !== 1 || this.__busy) throw new DOMException("send() needs open() first", "InvalidStateError");
+      if (this.__m === "GET" || this.__m === "HEAD") body = null;
+      const run = this.__run, up = body != null;
+      this.__busy = true;
+      this.__fire(this, "loadstart");
+      if (up) this.__fire(this.upload, "loadstart");
+      request(this.__u, this.__m, this.__h, body, (sent, total) => run === this.__run && up && this.__fire(this.upload, "progress", sent, total)).then(
+        (r) => {
+          if (run !== this.__run) return;
+          if (up) { this.__fire(this.upload, "load"); this.__fire(this.upload, "loadend"); }
+          Object.assign(this, { status: r.status, statusText: "", responseURL: r.url, __rh: new Headers(r.headers) });
+          this.__state(2);
+          this.__state(3);
+          const bytes = r.body, type = this.responseType;
+          const text = () => new TextDecoder().decode(bytes);
+          if (type === "" || type === "text") this.response = this.responseText = text();
+          else if (type === "json") { try { this.response = JSON.parse(text()); } catch { this.response = null; } }
+          else if (type === "arraybuffer") this.response = bytes.slice().buffer;
+          else if (type === "blob") this.response = new Blob([bytes], { type: this.__rh.get("content-type") ?? "" });
+          else this.response = null;
+          this.__busy = false;
+          this.__state(4);
+          this.__fire(this, "progress", bytes.length, bytes.length);
+          this.__fire(this, "load", bytes.length, bytes.length);
+          this.__fire(this, "loadend", bytes.length, bytes.length);
+        },
+        () => {
+          if (run !== this.__run) return;
+          this.__busy = false;
+          this.__state(4);
+          if (up) { this.__fire(this.upload, "error"); this.__fire(this.upload, "loadend"); }
+          this.__fire(this, "error");
+          this.__fire(this, "loadend");
+        },
+      );
+    }
+    // ponytail: abort() stops the events; the request itself finishes on its thread.
+    abort() {
+      const sending = this.__busy;
+      this.__run++;
+      this.__busy = false;
+      if (sending) {
+        this.__state(4);
+        this.__fire(this, "abort");
+        this.__fire(this, "loadend");
+      }
+      this.readyState = 0;
+    }
+  }
+  Object.assign(XMLHttpRequest, { UNSENT: 0, OPENED: 1, HEADERS_RECEIVED: 2, LOADING: 3, DONE: 4 });
+  Object.assign(globalThis, { XMLHttpRequest, XMLHttpRequestUpload, ProgressEvent });
   class MessageEvent extends Event {
     constructor(type, init = {}) { super(type, init); this.data = init.data ?? null; this.origin = init.origin ?? ""; this.lastEventId = init.lastEventId ?? ""; }
   }
@@ -1241,6 +1361,7 @@
     const file = new File([], name, { type: mimeTypes[name.split(".").pop().toLowerCase()] ?? "", lastModified });
     let bytes = null;
     file.__data = () => (bytes ??= H.readFile(path) ?? new Uint8Array());
+    file.__path = path;
     Object.defineProperty(file, "size", { value: size });
     return file;
   };

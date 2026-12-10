@@ -91,7 +91,7 @@
 //! | Forms | `value`, `checked`, `focus()`, `blur()`, `form`, `elements`, `requestSubmit()`, `reset()`, `FormData`, `options`, `selectedIndex`, `new Option()`, `label.control` |
 //! | Layout | `getBoundingClientRect`, `offsetWidth`, `offsetHeight`, `clientWidth`, `clientHeight`, `ResizeObserver`, `IntersectionObserver` |
 //! | Scrolling | `scrollTop`, `scrollLeft`, `scrollHeight`, `scrollWidth`, `scrollTo`, `scrollBy`, `scrollIntoView`, `window.scrollY`, `scroll` events |
-//! | Network | `fetch`, `WebSocket`, `EventSource` |
+//! | Network | `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource` |
 //! | Clipboard and files | `navigator.clipboard.readText`/`writeText`, `paste` events with `clipboardData` (text and images), dropped files in `dataTransfer.files`, `<input type="file">` |
 //! | System | `Notification`, `navigator.setAppBadge`/`clearAppBadge`, `hui.invoke` |
 //! | Text | `Range.getClientRects`, `document.caretPositionFromPoint`, `<hui-composer>` (a Slack-style message composer: `value`, `markdown`, `toggle`, `setBlock`, `complete`, and `submit`, `trigger` and `formatchange` events) |
@@ -110,10 +110,10 @@
 //! |---|---|
 //! | Event loop | `setTimeout`, `setInterval`, `requestAnimationFrame`, `queueMicrotask`, `requestIdleCallback`, `MessageChannel`, promises |
 //! | Loading | `<script type="module">` with relative `import`, `defer`, `<link rel="stylesheet">`, `DOMContentLoaded`, `load` |
-//! | Network | `fetch` for app files (`fetch("data.json")`) and `http(s)` URLs, `Response`, `Headers` |
+//! | Network | `fetch` for app files (`fetch("data.json")`) and `http(s)` URLs, with string, `URLSearchParams`, `Blob`/`File`, `ArrayBuffer` and `FormData` (multipart) bodies, and `text()`, `json()`, `arrayBuffer()`, `bytes()` and `blob()` responses; `XMLHttpRequest` with upload progress; `Response`, `Headers`; `<img>` from `http(s)` URLs |
 //! | Storage | `localStorage` (saved under `~/.hui/storage`), `sessionStorage` |
 //! | Navigation | `location.hash` with `hashchange`, `history.pushState`, `popstate`, `URL`, `URLSearchParams` |
-//! | Files | `<input type="file">` opens the system file picker; `input.files`, `File`, `Blob` (`text()`, `arrayBuffer()`, `bytes()`, `slice()`), and files in `FormData`. Scripts can read only the files the user picked. |
+//! | Files | `<input type="file">` opens the system file picker; `input.files`, `File`, `Blob` (`text()`, `arrayBuffer()`, `bytes()`, `slice()`), and files in `FormData`. Scripts can read and upload only the files the user picked; an upload streams a picked file from disk. |
 //! | Other | `performance.now`, `TextEncoder`, `TextDecoder`, `atob`, `btoa`, `structuredClone`, `matchMedia`, `navigator` |
 //!
 //! Files are served from the app root as `hui://app/`, so `/assets/x.js` and `./x.js` both
@@ -1279,6 +1279,30 @@ mod tests {
         );
         let posted = crate::notify::POSTED.with(|p| p.borrow().clone());
         assert_eq!(posted.iter().map(|(_, title, _)| title.as_str()).collect::<Vec<_>>(), ["ana in #general"]);
+
+        // A file from the 📎 picker uploads when the message is sent, and the message links to it.
+        let dir = std::env::temp_dir().join(format!("hui-chat-upload-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (report, huge) = (dir.join("report.pdf"), dir.join("huge.zip"));
+        let bytes: Vec<u8> = (0..200_000).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&report, &bytes).unwrap();
+        std::fs::write(&huge, vec![0u8; 11 << 20]).unwrap();
+        let picker = page.doc.borrow().get_element_by_id("picker").unwrap();
+        page.choose_files(picker, vec![huge]);
+        page.resolve();
+        assert_eq!(js(&page, "document.getElementById('attachment').textContent.includes('up to 10 MB')"), "true", "a file over 10 MB is refused");
+        page.choose_files(picker, vec![report]);
+        page.resolve();
+        assert_eq!(js(&page, "document.getElementById('attachment').textContent.includes('report.pdf')"), "true");
+        page.eval("focus", "input.focus();");
+        key(&mut page, keyboard_types::Key::Named(keyboard_types::NamedKey::Enter));
+        wait(&mut page, "!!document.querySelector('#messages .message:last-child a.file')");
+        assert_eq!(js(&page, "document.querySelector('#messages .message:last-child a.file').textContent"), "report.pdf195 KB");
+        let href = js(&page, "document.querySelector('#messages .message:last-child a.file').getAttribute('href')");
+        let served = ureq::get(&href).call().unwrap().body_mut().with_config().limit(1 << 20).read_to_vec().unwrap();
+        assert!(served == bytes, "the server has the file byte for byte");
+        assert_eq!(js(&page, "document.getElementById('attachment').hidden"), "true", "the attachment clears after sending");
+        std::fs::remove_dir_all(&dir).unwrap();
         assert!(page.errors.is_empty(), "{:?}", page.errors);
     }
 

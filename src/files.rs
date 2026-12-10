@@ -54,7 +54,9 @@ pub fn normalize(base: &str, name: &str) -> String {
     parts.join("/")
 }
 
-pub struct FileProvider(pub Arc<Files>);
+/// Loads what the page asks for (images, stylesheets): app files, `data:` URLs, and `http(s)`
+/// URLs, fetched on a thread that rings `bell` so the window draws what arrived.
+pub struct FileProvider(pub Arc<Files>, pub Option<futures::channel::mpsc::UnboundedSender<()>>);
 
 impl NetProvider for FileProvider {
     fn fetch(&self, _doc_id: usize, request: Request, handler: Box<dyn NetHandler>) {
@@ -64,6 +66,20 @@ impl NetProvider for FileProvider {
                 Some(bytes) => handler.bytes(url, Bytes::from(bytes)),
                 None => handler.error(url, "bad data: URL".into()),
             };
+        }
+        if url.starts_with("http://") || url.starts_with("https://") {
+            let bell = self.1.clone();
+            std::thread::spawn(move || {
+                let got = ureq::get(&url).call().map_err(|e| e.to_string()).and_then(|mut r| {
+                    r.body_mut().with_config().limit(64 << 20).read_to_vec().map_err(|e| e.to_string())
+                });
+                match got {
+                    Ok(bytes) => handler.bytes(url, Bytes::from(bytes)),
+                    Err(e) => handler.error(url, e),
+                }
+                crate::dom::ring(&bell);
+            });
+            return;
         }
         match url.strip_prefix(BASE_URL) {
             Some(path) => match self.0.read_bytes(path) {

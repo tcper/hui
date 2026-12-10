@@ -32,14 +32,17 @@
           <button data-block="number" title="Numbered list (Cmd+Shift+7)">1≡</button>
           <button data-block="quote" title="Quote (Cmd+Shift+9)">❝</button>
           <button data-block="code" title="Code block">{ }</button>
+          <span class="divider"></span>
+          <button id="attach" title="Attach a file"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.4 11.1l-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5"/></svg></button>
+          <input type="file" id="picker" hidden>
           <input id="url" placeholder="Paste a link, then Enter" hidden>
         </div>
         <hui-composer id="input" triggers="@#:"></hui-composer>
       </div>
-      <p class="hint"><b>Enter</b> sends, <b>Shift+Enter</b> adds a line. Type <code>*bold*</code>, <code>- </code> for a list, <code>@</code> to mention, <code>:</code> for emoji, or paste and drop images.</p>
+      <p class="hint"><b>Enter</b> sends, <b>Shift+Enter</b> adds a line. Type <code>*bold*</code>, <code>- </code> for a list, <code>@</code> to mention, <code>:</code> for emoji, or attach, paste and drop files.</p>
     </div>
   </main>
-  <div id="drop" hidden>Drop an image to attach it</div>
+  <div id="drop" hidden>Drop a file to attach it</div>
   <script src="app.js"></script>
 </body>
 </html>
